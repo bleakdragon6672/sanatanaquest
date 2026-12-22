@@ -198,6 +198,7 @@ export function createProviderConfigs(): AIProviderConfig[] {
             messages: req.messages,
             temperature: req.temperature,
             max_tokens: req.max_tokens,
+            reasoning: { effort: 'none' },
             ...(stream ? { stream: true } : {}),
           },
         }
@@ -234,7 +235,8 @@ export function createProviderConfigs(): AIProviderConfig[] {
             ],
             messages: req.messages,
             temperature: req.temperature,
-            max_tokens: req.max_tokens,
+            max_tokens: Math.max(req.max_tokens, 3000),
+            reasoning: { effort: 'low' },
             ...(stream ? { stream: true } : {}),
           },
         }
