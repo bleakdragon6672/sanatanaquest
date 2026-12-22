@@ -154,9 +154,15 @@ export function createProviderConfigs(): AIProviderConfig[] {
     process.env.NVIDIA_BASE_URL ?? 'https://integrate.api.nvidia.com/v1'
   const openrouterBase =
     process.env.OPENROUTER_BASE_URL ?? 'https://openrouter.ai/api/v1'
-  const nvidiaModel = process.env.NVIDIA_MODEL ?? 'meta/llama-3.1-8b-instruct'
+  const nvidiaModel =
+    process.env.NVIDIA_MODEL && process.env.NVIDIA_MODEL !== 'meta/llama-3.1-8b-instruct'
+      ? process.env.NVIDIA_MODEL
+      : 'google/gemma-3-12b-it'
   const kiraBase = process.env.KIRA_BASE_URL ?? 'https://kiraai.vn/api/v1'
   const kiraModel = process.env.KIRA_MODEL ?? 'kira-mini-1.0'
+  const kiraFallbackModel = process.env.KIRA_FALLBACK_MODEL ?? 'qwen3.8-flash'
+  const groqModel = process.env.GROQ_MODEL ?? 'llama-3.1-8b-instant'
+  const geminiModel = process.env.GEMINI_MODEL ?? 'gemini-3.8-flash'
 
   return [
     // 0a. Kira AI (kira-mini-1.0) — user-selected primary model
@@ -172,7 +178,7 @@ export function createProviderConfigs(): AIProviderConfig[] {
       'kira-qwen',
       kiraKey,
       kiraBase,
-      'qwen3.8-flash-free',
+      kiraFallbackModel,
     ),
 
     // 1. OpenAI (OpenAI-compatible)
@@ -218,46 +224,29 @@ export function createProviderConfigs(): AIProviderConfig[] {
       'groq',
       groqKey,
       'https://api.groq.com/openai/v1',
-      'llama-3.3-70b-versatile',
+      groqModel,
     ),
 
-    // 4. Hugging Face Inference API (non-OpenAI format)
-    {
-      name: 'huggingface',
-      apiKey: hfKey,
-      baseURL: 'https://api-inference.huggingface.co/models',
-      model: 'mistralai/Mistral-7B-Instruct-v0.3',
-      isConfigured: !!hfKey,
-      prepareRequest(req: CommonRequest, stream = false) {
-        return {
-          url: `${this.baseURL}/${this.model}/v1/chat/completions`,
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${hfKey ?? ''}`,
-          },
-          body: {
-            model: this.model,
-            messages: req.messages,
-            temperature: req.temperature,
-            max_tokens: req.max_tokens,
-            ...(stream ? { stream: true } : {}),
-          },
-        }
-      },
-      parseResponse(rawBody: unknown): ProviderResponse {
-        return parseOpenAICompatibleResponse(rawBody, this.model)
-      },
-      extractStreamDelta: extractOpenAICompatibleDelta,
-    },
+    // 4. Hugging Face Inference Router (OpenAI-compatible)
+    openAICompatible(
+      'huggingface',
+      hfKey,
+      'https://router.huggingface.co/v1',
+      process.env.HF_MODEL ?? 'Qwen/Qwen2.5-7B-Instruct',
+    ),
 
     // 5. OpenRouter (OpenAI-compatible with custom headers)
     {
       name: 'openrouter',
       apiKey: openrouterKey,
       baseURL: openrouterBase,
-      model: process.env.AI_MODEL && !process.env.AI_MODEL.includes('qwen3-next')
-        ? process.env.AI_MODEL
-        : 'liquid/lfm-2.5-2.6b:free',
+      model:
+        process.env.AI_MODEL &&
+        !['qwen3-next', 'gemini-2.0-flash', 'lfm-2.5'].some((retired) =>
+          process.env.AI_MODEL!.includes(retired),
+        )
+          ? process.env.AI_MODEL
+          : 'openrouter/free',
       isConfigured: !!openrouterKey,
       prepareRequest(req: CommonRequest, stream = false) {
         return {
@@ -288,7 +277,7 @@ export function createProviderConfigs(): AIProviderConfig[] {
       name: 'google',
       apiKey: googleKey,
       baseURL: 'https://generativelanguage.googleapis.com/v1beta',
-      model: 'gemini-2.0-flash',
+      model: geminiModel,
       isConfigured: !!googleKey,
       prepareRequest(req: CommonRequest, stream = false) {
         const systemMessages = req.messages.filter((m) => m.role === 'system')
