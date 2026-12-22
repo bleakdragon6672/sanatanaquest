@@ -165,83 +165,7 @@ export function createProviderConfigs(): AIProviderConfig[] {
   const geminiModel = process.env.GEMINI_MODEL ?? 'gemini-3.8-flash'
 
   return [
-    // 0a. Kira AI (kira-mini-1.0) — user-selected primary model (short timeout if stalled)
-    {
-      ...openAICompatible(
-        'kira',
-        kiraKey,
-        kiraBase,
-        kiraModel,
-      ),
-      timeoutMs: 6_000,
-    },
-
-    // 0b. Kira AI Qwen Fallback — instant backup on the same Kira key if kira-mini-1.0 is overloaded
-    {
-      ...openAICompatible(
-        'kira-qwen',
-        kiraKey,
-        kiraBase,
-        kiraFallbackModel,
-      ),
-      timeoutMs: 8_000,
-    },
-
-    // 1. OpenAI (OpenAI-compatible)
-    openAICompatible(
-      'openai',
-      openaiKey,
-      'https://api.openai.com/v1',
-      process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
-    ),
-
-    // 2. NVIDIA NIM (OpenAI-compatible)
-    {
-      name: 'nvidia',
-      apiKey: nvidiaKey,
-      baseURL: nvidiaBase,
-      model: nvidiaModel,
-      isConfigured: !!nvidiaKey,
-      timeoutMs: 60_000,
-      prepareRequest(req: CommonRequest, stream = false) {
-        return {
-          url: `${nvidiaBase}/chat/completions`,
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${nvidiaKey ?? ''}`,
-          },
-          body: {
-            model: nvidiaModel,
-            messages: req.messages,
-            temperature: req.temperature,
-            max_tokens: req.max_tokens,
-            ...(stream ? { stream: true } : {}),
-          },
-        }
-      },
-      parseResponse(rawBody: unknown): ProviderResponse {
-        return parseOpenAICompatibleResponse(rawBody, nvidiaModel)
-      },
-      extractStreamDelta: extractOpenAICompatibleDelta,
-    },
-
-    // 3. Groq (OpenAI-compatible)
-    openAICompatible(
-      'groq',
-      groqKey,
-      'https://api.groq.com/openai/v1',
-      groqModel,
-    ),
-
-    // 4. Hugging Face Inference Router (OpenAI-compatible)
-    openAICompatible(
-      'huggingface',
-      hfKey,
-      'https://router.huggingface.co/v1',
-      process.env.HF_MODEL ?? 'Qwen/Qwen2.5-7B-Instruct',
-    ),
-
-    // 5. OpenRouter (OpenAI-compatible with custom headers)
+    // 1. OpenRouter primary (multi-model fallback across active non-reasoning free models)
     {
       name: 'openrouter',
       apiKey: openrouterKey,
@@ -254,6 +178,7 @@ export function createProviderConfigs(): AIProviderConfig[] {
           ? process.env.AI_MODEL
           : 'google/gemma-4-26b-a4b-it:free',
       isConfigured: !!openrouterKey,
+      timeoutMs: 12_000,
       prepareRequest(req: CommonRequest, stream = false) {
         return {
           url: `${openrouterBase}/chat/completions`,
@@ -265,6 +190,11 @@ export function createProviderConfigs(): AIProviderConfig[] {
           },
           body: {
             model: this.model,
+            models: [
+              this.model,
+              'google/gemma-4-31b-it:free',
+              'nvidia/nemotron-3.5-lightning:free',
+            ],
             messages: req.messages,
             temperature: req.temperature,
             max_tokens: req.max_tokens,
@@ -278,7 +208,44 @@ export function createProviderConfigs(): AIProviderConfig[] {
       extractStreamDelta: extractOpenAICompatibleDelta,
     },
 
-    // 6. Google AI Studio / Gemini (non-OpenAI format — key passed in header, never URL)
+    // 2. OpenRouter secondary free-tier pool (if primary Gemma/Nemotron models are rate-limited)
+    {
+      name: 'openrouter-alt',
+      apiKey: openrouterKey,
+      baseURL: openrouterBase,
+      model: 'liquid/lfm-3-1.7b:free',
+      isConfigured: !!openrouterKey,
+      timeoutMs: 12_000,
+      prepareRequest(req: CommonRequest, stream = false) {
+        return {
+          url: `${openrouterBase}/chat/completions`,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${openrouterKey ?? ''}`,
+            'HTTP-Referer': process.env.SITE_URL ?? 'https://vedicquest.vercel.app',
+            'X-Title': 'Vedic Quest Spiritual Guide',
+          },
+          body: {
+            model: this.model,
+            models: [
+              'liquid/lfm-3-1.7b:free',
+              'z-ai/glm-5.3:free',
+              'openrouter/free',
+            ],
+            messages: req.messages,
+            temperature: req.temperature,
+            max_tokens: req.max_tokens,
+            ...(stream ? { stream: true } : {}),
+          },
+        }
+      },
+      parseResponse(rawBody: unknown): ProviderResponse {
+        return parseOpenAICompatibleResponse(rawBody, this.model)
+      },
+      extractStreamDelta: extractOpenAICompatibleDelta,
+    },
+
+    // 3. Google AI Studio / Gemini (key passed in header, LOW thinkingLevel for fast first token)
     {
       name: 'google',
       apiKey: googleKey,
@@ -337,6 +304,82 @@ export function createProviderConfigs(): AIProviderConfig[] {
         return parts?.map((p) => (typeof p.text === 'string' ? p.text : '')).join('') ?? ''
       },
     },
+
+    // 4. OpenAI (OpenAI-compatible)
+    openAICompatible(
+      'openai',
+      openaiKey,
+      'https://api.openai.com/v1',
+      process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
+    ),
+
+    // 5a. Kira AI (kira-mini-1.0)
+    {
+      ...openAICompatible(
+        'kira',
+        kiraKey,
+        kiraBase,
+        kiraModel,
+      ),
+      timeoutMs: 6_000,
+    },
+
+    // 5b. Kira AI Qwen Fallback
+    {
+      ...openAICompatible(
+        'kira-qwen',
+        kiraKey,
+        kiraBase,
+        kiraFallbackModel,
+      ),
+      timeoutMs: 6_000,
+    },
+
+    // 6. NVIDIA NIM (OpenAI-compatible)
+    {
+      name: 'nvidia',
+      apiKey: nvidiaKey,
+      baseURL: nvidiaBase,
+      model: nvidiaModel,
+      isConfigured: !!nvidiaKey,
+      timeoutMs: 20_000,
+      prepareRequest(req: CommonRequest, stream = false) {
+        return {
+          url: `${nvidiaBase}/chat/completions`,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${nvidiaKey ?? ''}`,
+          },
+          body: {
+            model: nvidiaModel,
+            messages: req.messages,
+            temperature: req.temperature,
+            max_tokens: req.max_tokens,
+            ...(stream ? { stream: true } : {}),
+          },
+        }
+      },
+      parseResponse(rawBody: unknown): ProviderResponse {
+        return parseOpenAICompatibleResponse(rawBody, nvidiaModel)
+      },
+      extractStreamDelta: extractOpenAICompatibleDelta,
+    },
+
+    // 7. Groq (OpenAI-compatible)
+    openAICompatible(
+      'groq',
+      groqKey,
+      'https://api.groq.com/openai/v1',
+      groqModel,
+    ),
+
+    // 8. Hugging Face Inference Router (OpenAI-compatible)
+    openAICompatible(
+      'huggingface',
+      hfKey,
+      'https://router.huggingface.co/v1',
+      process.env.HF_MODEL ?? 'Qwen/Qwen2.5-7B-Instruct',
+    ),
   ].filter((p) => p.isConfigured)
 }
 

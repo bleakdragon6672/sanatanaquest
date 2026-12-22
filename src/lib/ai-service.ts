@@ -11,7 +11,7 @@ import {
   type CommonRequest,
 } from './ai-providers'
 
-export type AIProvider = 'openai' | 'nvidia' | 'groq' | 'huggingface' | 'openrouter' | 'google' | 'kira' | 'kira-qwen'
+export type AIProvider = 'openai' | 'nvidia' | 'groq' | 'huggingface' | 'openrouter' | 'openrouter-alt' | 'google' | 'kira' | 'kira-qwen'
 
 export interface AIMessage {
   role: 'system' | 'user' | 'assistant'
