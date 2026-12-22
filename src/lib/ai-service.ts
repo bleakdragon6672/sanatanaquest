@@ -110,6 +110,8 @@ export async function createChatCompletion(
   )
 }
 
+const FIRST_TOKEN_TIMEOUT_MS = 8_000
+
 export async function createChatCompletionStream(
   request: AICompletionRequest,
   signal?: AbortSignal,
@@ -131,11 +133,21 @@ export async function createChatCompletionStream(
     }
 
     const label = `${provider.name} (${provider.model})`
+    const attemptController = new AbortController()
+    const onParentAbort = () => attemptController.abort()
+    signal?.addEventListener('abort', onParentAbort, { once: true })
+
+    let timedOut = false
+    const firstTokenTimer = setTimeout(() => {
+      timedOut = true
+      console.warn(`[AI] ${label} did not emit first token within ${FIRST_TOKEN_TIMEOUT_MS / 1000}s — failing over`)
+      attemptController.abort()
+    }, FIRST_TOKEN_TIMEOUT_MS)
 
     try {
-      const { model, stream } = await openProviderStream(provider, common, signal)
+      const { model, stream } = await openProviderStream(provider, common, attemptController.signal)
 
-      // Peek the first token before committing so empty/broken streams still trigger failover
+      // Peek the first token under the first-token deadline so hung streams trigger failover
       let firstToken: string | null = null
       while (true) {
         const next = await stream.next()
@@ -145,6 +157,8 @@ export async function createChatCompletionStream(
           break
         }
       }
+
+      clearTimeout(firstTokenTimer)
 
       if (!firstToken) {
         await stream.return(undefined).catch(() => {})
@@ -158,6 +172,7 @@ export async function createChatCompletionStream(
             if (delta) yield delta
           }
         } finally {
+          signal?.removeEventListener('abort', onParentAbort)
           await stream.return(undefined).catch(() => {})
         }
       }
@@ -169,10 +184,17 @@ export async function createChatCompletionStream(
         stream: relay(),
       }
     } catch (err: unknown) {
+      clearTimeout(firstTokenTimer)
+      signal?.removeEventListener('abort', onParentAbort)
       if (signal?.aborted) throw err
-      lastError = err instanceof Error ? err : new Error(String(err))
 
-      if (!isRetryableError(err)) {
+      lastError = timedOut
+        ? new Error(`${provider.name} timed out before first token`)
+        : err instanceof Error
+          ? err
+          : new Error(String(err))
+
+      if (!timedOut && !isRetryableError(err)) {
         console.warn(`[AI] ${label} non-retryable error: ${lastError.message}`)
         continue
       }
@@ -184,14 +206,28 @@ export async function createChatCompletionStream(
         )
         continue
       }
-
-      console.error(`[AI] All stream providers failed. Last error: ${lastError.message}`)
-      throw new Error(
-        'All AI providers are currently busy. Please try again in a minute.',
-      )
     }
   }
 
+  // Final safety net: if every streaming attempt failed/stalled (e.g. proxy doesn't flush SSE),
+  // try a fast non-streaming completion across the configured providers.
+  try {
+    const fallback = await createChatCompletion(request)
+    if (fallback.content) {
+      async function* singleChunk(): AsyncGenerator<string> {
+        yield fallback.content
+      }
+      return {
+        provider: fallback.provider,
+        model: fallback.model,
+        stream: singleChunk(),
+      }
+    }
+  } catch (fallbackErr) {
+    lastError = fallbackErr instanceof Error ? fallbackErr : new Error(String(fallbackErr))
+  }
+
+  console.error(`[AI] All stream providers failed. Last error: ${lastError?.message ?? 'unknown'}`)
   throw new Error(
     'All AI providers are currently busy. Please try again in a minute.',
   )

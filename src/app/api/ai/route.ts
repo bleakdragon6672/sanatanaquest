@@ -491,13 +491,8 @@ Be personal, warm, and specific — never generic. Speak directly to "you."`
         { role: 'user', content: userPrompt },
       ]
 
-      const { provider, model, stream } = await createSpiritualGuideStream(
-        messages,
-        { max_tokens: 1500, temperature: 0.7 },
-        req.signal,
-      )
-
       const encoder = new TextEncoder()
+      let activeStream: AsyncGenerator<string> | null = null
       const sseStream = new ReadableStream<Uint8Array>({
         async start(controller) {
           const sendEvent = (event: string, data: unknown) => {
@@ -506,9 +501,18 @@ Be personal, warm, and specific — never generic. Speak directly to "you."`
             )
           }
 
-          sendEvent('meta', { verses: versesPayload, provider, model })
+          // Emit matched scripture references immediately so the UI shows Sacred References right away
+          sendEvent('meta', { verses: versesPayload })
 
           try {
+            const { provider, model, stream } = await createSpiritualGuideStream(
+              messages,
+              { max_tokens: 1500, temperature: 0.7 },
+              req.signal,
+            )
+            activeStream = stream
+            sendEvent('meta', { verses: versesPayload, provider, model })
+
             for await (const delta of stream) {
               if (req.signal.aborted) break
               sendEvent('delta', { content: delta })
@@ -518,12 +522,12 @@ Be personal, warm, and specific — never generic. Speak directly to "you."`
             }
           } catch (streamErr) {
             if (!req.signal.aborted) {
-              console.error(
-                'AI stream interrupted:',
-                streamErr instanceof Error ? streamErr.message : 'Unknown error',
-              )
+              const msg = streamErr instanceof Error ? streamErr.message : 'Unknown error'
+              console.error('AI stream error:', msg)
               sendEvent('error', {
-                error: 'The Spiritual Guide stream was interrupted. Please try again.',
+                error: msg.includes('No AI providers configured')
+                  ? 'Spiritual Guide AI is not configured on the server.'
+                  : 'The Spiritual Guide is briefly silent. Please try again in a moment.',
               })
             }
           } finally {
@@ -531,7 +535,9 @@ Be personal, warm, and specific — never generic. Speak directly to "you."`
           }
         },
         cancel() {
-          void stream.return(undefined).catch(() => {})
+          if (activeStream) {
+            void activeStream.return(undefined).catch(() => {})
+          }
         },
       })
 

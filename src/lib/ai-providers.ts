@@ -91,8 +91,11 @@ function extractOpenAICompatibleDelta(rawChunk: unknown): string {
   const choices = chunk?.choices as Array<Record<string, unknown>> | undefined
   const delta = choices?.[0]?.delta as Record<string, unknown> | undefined
   if (typeof delta?.content === 'string') return delta.content
+  if (typeof delta?.text === 'string') return delta.text
   const message = choices?.[0]?.message as Record<string, unknown> | undefined
-  return typeof message?.content === 'string' ? message.content : ''
+  if (typeof message?.content === 'string') return message.content
+  if (typeof choices?.[0]?.text === 'string') return choices[0].text as string
+  return ''
 }
 
 function openAICompatible(
@@ -426,18 +429,24 @@ export async function callProvider(
 
 async function* iterateSSEChunks(
   body: ReadableStream<Uint8Array>,
-  extractDelta: (chunk: unknown) => string,
+  provider: AIProviderConfig,
 ): AsyncGenerator<string> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
+  let rawAll = ''
+  let sawSSEData = false
 
   try {
     while (true) {
       const { value, done } = await reader.read()
       if (done) break
 
-      buffer += decoder.decode(value, { stream: true })
+      const decoded = decoder.decode(value, { stream: true })
+      buffer += decoded
+      if (!sawSSEData && rawAll.length < 65_536) {
+        rawAll += decoded
+      }
       const lines = buffer.split(/\r?\n/)
       buffer = lines.pop() ?? ''
 
@@ -446,6 +455,7 @@ async function* iterateSSEChunks(
         if (!trimmed || trimmed.startsWith(':') || !trimmed.startsWith('data:')) {
           continue
         }
+        sawSSEData = true
         const data = trimmed.slice(5).trim()
         if (!data || data === '[DONE]') continue
 
@@ -458,7 +468,7 @@ async function* iterateSSEChunks(
               typeof errObj?.message === 'string' ? errObj.message : 'Upstream stream error',
             )
           }
-          const delta = extractDelta(parsed)
+          const delta = provider.extractStreamDelta(parsed)
           if (delta) {
             yield delta
           }
@@ -472,14 +482,23 @@ async function* iterateSSEChunks(
     }
 
     if (buffer.trim().startsWith('data:')) {
+      sawSSEData = true
       const data = buffer.trim().slice(5).trim()
       if (data && data !== '[DONE]') {
         try {
-          const delta = extractDelta(JSON.parse(data))
+          const delta = provider.extractStreamDelta(JSON.parse(data))
           if (delta) yield delta
         } catch {
           // ignore trailing partial frame
         }
+      }
+    } else if (!sawSSEData && rawAll.trim().startsWith('{')) {
+      // Fallback: upstream sent non-SSE JSON despite text/event-stream or text/plain header
+      try {
+        const parsed = provider.parseResponse(JSON.parse(rawAll))
+        if (parsed.content) yield parsed.content
+      } catch {
+        // ignore unparseable non-SSE text
       }
     }
   } finally {
@@ -510,6 +529,6 @@ export async function openProviderStream(
 
   return {
     model: provider.model,
-    stream: iterateSSEChunks(response.body, (chunk) => provider.extractStreamDelta(chunk)),
+    stream: iterateSSEChunks(response.body, provider),
   }
 }
