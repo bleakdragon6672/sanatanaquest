@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NotebookPen, Sparkles, Trash2, Loader2, Plus } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -10,6 +10,8 @@ import { useStore, getLevel, type JournalEntry } from '@/lib/store'
 import { OmSymbol } from '@/components/spiritual-icons'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
+import { streamAI } from '@/lib/ai-client'
+import { formatCommentary } from '@/lib/sanitize'
 
 const ENTRY_TYPES: { id: JournalEntry['type']; label: string; sanskrit: string; icon: string; placeholder: string }[] = [
   { id: 'reflection', label: 'Reflection', sanskrit: 'मननम्', icon: '🪔', placeholder: 'What did you reflect on today? What did you learn from your practice?' },
@@ -17,23 +19,20 @@ const ENTRY_TYPES: { id: JournalEntry['type']; label: string; sanskrit: string; 
   { id: 'gratitude', label: 'Gratitude', sanskrit: 'कृतज्ञता', icon: '💛', placeholder: 'What are you grateful for today? Name three things.' },
 ]
 
-async function callAI(body: Record<string, unknown>): Promise<{ content: string }> {
-  const res = await fetch('/api/ai', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
-  const data = await res.json()
-  if (!res.ok) throw new Error(data.error || 'AI request failed')
-  return { content: data.content }
-}
-
 export function JournalView() {
   const store = useStore()
   const [type, setType] = useState<JournalEntry['type']>('reflection')
   const [content, setContent] = useState('')
   const [aiSummary, setAiSummary] = useState('')
   const [loading, setLoading] = useState(false)
+  const [streaming, setStreaming] = useState(false)
+  const abortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort()
+    }
+  }, [])
 
   function addEntry() {
     if (!content.trim()) {
@@ -46,7 +45,12 @@ export function JournalView() {
   }
 
   async function generateSummary() {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+
     setLoading(true)
+    setStreaming(true)
     setAiSummary('')
     try {
       const recent = store.journal.slice(0, 30).map((j) => ({
@@ -59,18 +63,28 @@ export function JournalView() {
         type: a.type,
         duration: a.duration,
       }))
-      const out = await callAI({
-        action: 'reflection',
-        journal: recent,
-        activities: recentActivities,
-        streak: store.currentStreak,
-        level: getLevel(store.totalXp).name,
+      await streamAI({
+        body: {
+          action: 'reflection',
+          journal: recent,
+          activities: recentActivities,
+          streak: store.currentStreak,
+          level: getLevel(store.totalXp).name,
+        },
+        signal: controller.signal,
+        onDelta: (_chunk, accumulated) => {
+          setLoading(false)
+          setAiSummary(accumulated)
+        },
       })
-      setAiSummary(out.content)
-    } catch (e) {
-      setAiSummary('I am briefly silent. Please try again. 🙏')
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return
+      setAiSummary((prev) => prev || 'I am briefly silent. Please try again. 🙏')
     } finally {
-      setLoading(false)
+      if (abortRef.current === controller) {
+        setLoading(false)
+        setStreaming(false)
+      }
     }
   }
 
@@ -152,14 +166,23 @@ export function JournalView() {
             {aiSummary ? 'Re-synthesize' : 'Synthesize Reflection'}
           </Button>
         </div>
-        {loading ? (
+        {loading && !aiSummary ? (
           <div className="flex items-center gap-3 text-muted-foreground py-8 justify-center">
             <Loader2 className="h-5 w-5 animate-spin text-primary" />
             <span className="text-xs sm:text-sm">Synthesizing the sacred patterns of your week…</span>
           </div>
         ) : aiSummary ? (
-          <div className="p-5 rounded-2xl bg-muted/30 border border-border/40 text-sm text-foreground/90 leading-relaxed whitespace-pre-wrap italic">
-            {aiSummary}
+          <div className="p-5 rounded-2xl bg-muted/30 border border-border/40 text-sm text-foreground/90 leading-relaxed italic">
+            <span
+              className="whitespace-pre-wrap"
+              dangerouslySetInnerHTML={{ __html: formatCommentary(aiSummary) }}
+            />
+            {streaming && (
+              <span
+                className="inline-block w-1.5 h-4 bg-primary/70 ml-0.5 animate-pulse"
+                style={{ verticalAlign: 'text-bottom' }}
+              />
+            )}
           </div>
         ) : (
           <div className="text-center py-8 text-muted-foreground/70">

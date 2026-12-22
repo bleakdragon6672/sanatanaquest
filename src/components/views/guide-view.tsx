@@ -13,24 +13,16 @@ import { getBaanVerse } from '@/lib/bajrang-baan-data'
 import { getTandavVerse } from '@/lib/shiv-tandav-data'
 import { OmSymbol } from '@/components/spiritual-icons'
 import { cn } from '@/lib/utils'
-import { sanitizeHtml } from '@/lib/sanitize'
-
-interface FoundVerse {
-  id: string
-  chapter: number
-  verse: number
-  sanskrit: string
-  transliteration: string
-  english: string
-  meaning?: string
-}
+import { formatCommentary } from '@/lib/sanitize'
+import { streamAI, type StreamFoundVerse } from '@/lib/ai-client'
 
 interface Message {
   role: 'user' | 'assistant' | 'system'
   content: string
   verse?: Verse
   mode?: string
-  foundVerses?: FoundVerse[]
+  foundVerses?: StreamFoundVerse[]
+  streaming?: boolean
 }
 
 type GuideTab = 'explain' | 'ask' | 'exam'
@@ -105,83 +97,27 @@ function TabButton({ active, onClick, icon, label, sanskrit }: { active: boolean
   )
 }
 
-async function callAI(body: Record<string, unknown>): Promise<{ content: string; verses?: FoundVerse[] }> {
-  const res = await fetch('/api/ai', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
-  const data = await res.json()
-  if (!res.ok) throw new Error(data.error || 'AI request failed')
-  return { content: data.content, verses: data.verses }
-}
+// ── Instant Streaming Text Renderer ───────────────────────────────
 
-// ── Typing Indicator ──────────────────────────────────────────────
-
-function TypingIndicator() {
+function StreamingMessageText({
+  content,
+  streaming = false,
+}: {
+  content: string
+  streaming?: boolean
+}) {
   return (
-    <div className="flex items-start gap-2">
-      <div className="chat-avatar chat-avatar-guru">
-        <OmSymbol size={14} className="!text-white" />
-      </div>
-      <div className="typing-indicator bg-muted/60 rounded-2xl rounded-tl-sm">
-        <span className="typing-dot" />
-        <span className="typing-dot" />
-        <span className="typing-dot" />
-      </div>
-    </div>
-  )
-}
-
-// ── Animated Message Text ─────────────────────────────────────────
-
-function AnimatedMessageText({ content, speed = 30 }: { content: string; speed?: number }) {
-  const [displayed, setDisplayed] = useState('')
-  const [isComplete, setIsComplete] = useState(false)
-  const indexRef = useRef(0)
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
-
-  useEffect(() => {
-    indexRef.current = 0
-    setDisplayed('')
-    setIsComplete(false)
-
-    // For short messages, reveal instantly
-    if (content.length < 80) {
-      setDisplayed(content)
-      setIsComplete(true)
-      return
-    }
-
-    timerRef.current = setInterval(() => {
-      indexRef.current += 1
-      setDisplayed(content.slice(0, indexRef.current))
-      if (indexRef.current >= content.length) {
-        if (timerRef.current) clearInterval(timerRef.current)
-        setIsComplete(true)
-      }
-    }, speed)
-
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current)
-    }
-  }, [content, speed])
-
-  if (isComplete || content.length < 80) {
-    return (
+    <div className="leading-relaxed text-sm space-y-2">
       <div
-        className="whitespace-pre-wrap leading-relaxed text-sm"
-        dangerouslySetInnerHTML={{ __html: sanitizeHtml(content.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')) }}
+        className="whitespace-pre-wrap"
+        dangerouslySetInnerHTML={{ __html: formatCommentary(content) }}
       />
-    )
-  }
-
-  // During animation, render progressive text
-  const animatedHtml = sanitizeHtml(displayed.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>'))
-  return (
-    <div className="whitespace-pre-wrap leading-relaxed text-sm">
-      <span dangerouslySetInnerHTML={{ __html: animatedHtml }} />
-      <span className="inline-block w-1.5 h-4 bg-primary/60 ml-0.5 animate-pulse" style={{ verticalAlign: 'text-bottom' }} />
+      {streaming && (
+        <span
+          className="inline-block w-1.5 h-4 bg-primary/70 ml-0.5 animate-pulse"
+          style={{ verticalAlign: 'text-bottom' }}
+        />
+      )}
     </div>
   )
 }
@@ -201,15 +137,11 @@ function ExplainVerse({
 }) {
   const [explanation, setExplanation] = useState('')
   const [loading, setLoading] = useState(false)
+  const [streaming, setStreaming] = useState(false)
   const [verseInput, setVerseInput] = useState('')
+  const abortRef = useRef<AbortController | null>(null)
 
-  useEffect(() => {
-    if (verseId) {
-      void runExplain(verseId, mode)
-    }
-  }, [verseId, mode])
-
-  async function runExplain(id: string, m: typeof mode) {
+  const runExplain = useCallback(async (id: string, m: typeof mode) => {
     const gv = getVerse(id)
     const uv = getUpanishadVerse(id)
     const cv = getChalisaVerse(id)
@@ -220,31 +152,58 @@ function ExplainVerse({
       setExplanation('Verse not found.')
       return
     }
+
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+
     setLoading(true)
+    setStreaming(true)
     setExplanation('')
     try {
       const isUpanishad = id.includes('.') && !id.match(/^\d+\.\d+$/)
       const sanskritText = 'sanskrit' in v ? (v as { sanskrit: string }).sanskrit : ('awadhi' in v ? (v as { awadhi: string }).awadhi : '')
-      const out = await callAI({
-        action: 'explain',
-        mode: m,
-        verse: {
-          id: v.id,
-          sanskrit: sanskritText,
-          transliteration: v.transliteration,
-          english: v.english,
-          chapter: gv?.chapter ?? 0,
-          verseNum: gv?.verse ?? 0,
-          source: isUpanishad ? 'upanishad' : 'gita',
+      await streamAI({
+        body: {
+          action: 'explain',
+          mode: m,
+          verse: {
+            id: v.id,
+            sanskrit: sanskritText,
+            transliteration: v.transliteration,
+            english: v.english,
+            chapter: gv?.chapter ?? 0,
+            verseNum: gv?.verse ?? 0,
+            source: isUpanishad ? 'upanishad' : 'gita',
+          },
+        },
+        signal: controller.signal,
+        onDelta: (_chunk, accumulated) => {
+          setLoading(false)
+          setExplanation(accumulated)
         },
       })
-      setExplanation(out.content)
-    } catch (e) {
-      setExplanation('I am briefly silent. Please try again. 🙏')
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return
+      setExplanation((prev) => prev || 'I am briefly silent. Please try again. 🙏')
     } finally {
-      setLoading(false)
+      if (abortRef.current === controller) {
+        setLoading(false)
+        setStreaming(false)
+      }
     }
-  }
+  }, [])
+
+  useEffect(() => {
+    if (!verseId) return
+    const timer = setTimeout(() => {
+      void runExplain(verseId, mode)
+    }, 0)
+    return () => {
+      clearTimeout(timer)
+      abortRef.current?.abort()
+    }
+  }, [verseId, mode, runExplain])
 
   function handleVerseInputSubmit() {
     if (!verseInput.trim()) return
@@ -361,13 +320,13 @@ function ExplainVerse({
             </Button>
           )}
         </div>
-        {loading ? (
+        {loading && !explanation ? (
           <div className="flex flex-col items-center gap-3 text-muted-foreground py-10 justify-center">
             <Loader2 className="h-6 w-6 animate-spin text-primary" />
             <span className="text-xs sm:text-sm">The Guru is contemplating your verse…</span>
           </div>
         ) : explanation ? (
-          <AnimatedMessageText content={explanation} speed={20} />
+          <StreamingMessageText content={explanation} streaming={streaming} />
         ) : (
           <div className="text-xs sm:text-sm text-muted-foreground/70 text-center py-10">
             <OmSymbol size={44} className="mx-auto mb-3 opacity-25" />
@@ -441,40 +400,116 @@ function ChatInput({ value, onChange, onSend, loading, placeholder }: {
   )
 }
 
-function AskAnything() {
+function GuideChatTab({
+  action,
+  icon,
+  introText,
+  placeholder,
+  suggestions,
+}: {
+  action: 'ask' | 'exam'
+  icon: React.ReactNode
+  introText: string
+  placeholder: string
+  suggestions: string[]
+}) {
   const [input, setInput] = useState('')
   const [messages, setMessages] = useState<Message[]>([])
   const [loading, setLoading] = useState(false)
   const endRef = useRef<HTMLDivElement>(null)
+  const abortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort()
+    }
+  }, [])
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, loading])
 
-  async function send() {
-    if (!input.trim() || loading) return
-    const question = input.trim()
-    setInput('')
-    setMessages((m) => [...m, { role: 'user', content: question }])
+  async function send(overrideQuestion?: string) {
+    const raw = overrideQuestion ?? input
+    if (!raw.trim() || loading) return
+    const question = raw.trim()
+    if (!overrideQuestion) setInput('')
+
+    const history = messages
+      .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim().length > 0)
+      .slice(-6)
+      .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }))
+
+    setMessages((m) => [
+      ...m,
+      { role: 'user', content: question },
+      { role: 'assistant', content: '', streaming: true },
+    ])
     setLoading(true)
+
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+
     try {
-      const result = await callAI({ action: 'ask', question })
-      setMessages((m) => [...m, { role: 'assistant', content: result.content, foundVerses: result.verses }])
-    } catch (e) {
-      setMessages((m) => [...m, { role: 'assistant', content: 'I am briefly silent. Please ask again. 🙏' }])
+      await streamAI({
+        body: { action, question, history },
+        signal: controller.signal,
+        onMeta: ({ verses }) => {
+          if (!verses) return
+          setMessages((prev) => {
+            const next = [...prev]
+            const lastIdx = next.length - 1
+            if (lastIdx >= 0 && next[lastIdx].role === 'assistant') {
+              next[lastIdx] = { ...next[lastIdx], foundVerses: verses }
+            }
+            return next
+          })
+        },
+        onDelta: (_chunk, accumulated) => {
+          setMessages((prev) => {
+            const next = [...prev]
+            const lastIdx = next.length - 1
+            if (lastIdx >= 0 && next[lastIdx].role === 'assistant') {
+              next[lastIdx] = { ...next[lastIdx], content: accumulated, streaming: true }
+            }
+            return next
+          })
+        },
+      })
+
+      setMessages((prev) => {
+        const next = [...prev]
+        const lastIdx = next.length - 1
+        if (lastIdx >= 0 && next[lastIdx].role === 'assistant') {
+          next[lastIdx] = {
+            ...next[lastIdx],
+            content: next[lastIdx].content || 'May your quest be blessed. 🙏',
+            streaming: false,
+          }
+        }
+        return next
+      })
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return
+      setMessages((prev) => {
+        const next = [...prev]
+        const lastIdx = next.length - 1
+        if (lastIdx >= 0 && next[lastIdx].role === 'assistant') {
+          next[lastIdx] = {
+            ...next[lastIdx],
+            content: next[lastIdx].content || 'I am briefly silent. Please ask again. 🙏',
+            streaming: false,
+          }
+        }
+        return next
+      })
     } finally {
-      setLoading(false)
+      if (abortRef.current === controller) {
+        setLoading(false)
+      }
     }
   }
-
-  const SUGGESTIONS = [
-    'What does karma yoga mean?',
-    'How can I overcome fear and anxiety?',
-    'What is the difference between body and soul?',
-    'How do I deal with anger?',
-    'What is dharma?',
-    'How can I find my life purpose?',
-  ]
 
   return (
     <div className="card-serene rounded-3xl border border-border/60 bg-card flex flex-col h-[70vh] min-h-[500px] overflow-hidden">
@@ -482,17 +517,17 @@ function AskAnything() {
         {messages.length === 0 && (
           <div className="text-center py-8">
             <div className="w-14 h-14 mx-auto mb-3.5 rounded-2xl bg-gradient-to-br from-primary via-saffron to-gold flex items-center justify-center shadow-xs animate-breathe">
-              <OmSymbol size={22} className="!text-white" />
+              {icon}
             </div>
             <p className="text-sm text-muted-foreground/90 mb-5 max-w-md mx-auto leading-relaxed">
-              Ask anything about dharma, karma, inner peace, meditation, relationships, or ancient wisdom.
+              {introText}
             </p>
             <div className="flex flex-wrap gap-2 justify-center max-w-xl mx-auto">
-              {SUGGESTIONS.map((s) => (
+              {suggestions.map((s) => (
                 <button
                   key={s}
-                  onClick={() => { setInput(s); setTimeout(() => send(), 100) }}
-                  className="rounded-full text-xs px-3.5 py-1.5 bg-muted/40 border border-border/50 hover:bg-primary/10 hover:border-primary/30 transition-all text-foreground/80 font-medium"
+                  onClick={() => void send(s)}
+                  className="rounded-full text-xs px-3.5 py-1.5 bg-muted/40 border border-border/50 hover:bg-primary/10 hover:border-primary/30 transition-all text-foreground/80 font-medium cursor-pointer"
                 >
                   {s}
                 </button>
@@ -501,105 +536,84 @@ function AskAnything() {
           </div>
         )}
         {messages.map((m, i) => (
-          <MessageBubble key={i} m={m} index={i} />
+          <MessageBubble key={i} m={m} />
         ))}
-        {loading && <TypingIndicator />}
         <div ref={endRef} />
       </div>
       <div className="border-t border-border/50 p-3 sm:p-4 bg-card/90 backdrop-blur-xs">
         <ChatInput
           value={input}
           onChange={setInput}
-          onSend={send}
+          onSend={() => void send()}
           loading={loading}
-          placeholder="Ask your question to the Guru…"
+          placeholder={placeholder}
         />
       </div>
     </div>
+  )
+}
+
+function AskAnything() {
+  return (
+    <GuideChatTab
+      action="ask"
+      icon={<OmSymbol size={22} className="!text-white" />}
+      introText="Ask anything about dharma, karma, inner peace, meditation, relationships, or ancient wisdom."
+      placeholder="Ask your question to the Guru…"
+      suggestions={[
+        'What does karma yoga mean?',
+        'How can I overcome fear and anxiety?',
+        'What is the difference between body and soul?',
+        'How do I deal with anger?',
+        'What is dharma?',
+        'How can I find my life purpose?',
+      ]}
+    />
   )
 }
 
 // ── Exam Mode Tab ────────────────────────────────────────────────
 
 function ExamMode() {
-  const [input, setInput] = useState('')
-  const [messages, setMessages] = useState<Message[]>([])
-  const [loading, setLoading] = useState(false)
-  const endRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, loading])
-
-  async function send() {
-    if (!input.trim() || loading) return
-    const question = input.trim()
-    setInput('')
-    setMessages((m) => [...m, { role: 'user', content: question }])
-    setLoading(true)
-    try {
-      const result = await callAI({ action: 'exam', question })
-      setMessages((m) => [...m, { role: 'assistant', content: result.content, foundVerses: result.verses }])
-    } catch (e) {
-      setMessages((m) => [...m, { role: 'assistant', content: 'I am briefly silent. Please ask again. 🙏' }])
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const SUGGESTIONS = [
-    'Quiz me on Chapter 2 of the Gita',
-    'Explain Nishkama Karma for my philosophy paper',
-    'What are the 3 Gunas? Give real-world examples',
-    'Summarize the difference between Sankhya and Yoga',
-  ]
-
   return (
-    <div className="card-serene rounded-3xl border border-border/60 bg-card flex flex-col h-[70vh] min-h-[500px] overflow-hidden">
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
-        {messages.length === 0 && (
-          <div className="text-center py-8">
-            <div className="w-14 h-14 mx-auto mb-3.5 rounded-2xl bg-gradient-to-br from-primary via-saffron to-gold flex items-center justify-center shadow-xs animate-breathe">
-              <GraduationCap className="h-6 w-6 text-white" />
-            </div>
-            <p className="text-sm text-muted-foreground/90 mb-5 max-w-md mx-auto leading-relaxed">
-              Student & Exam mode provides academic summaries, structured breakdowns, and interactive quizzes.
-            </p>
-            <div className="flex flex-wrap gap-2 justify-center max-w-xl mx-auto">
-              {SUGGESTIONS.map((s) => (
-                <button
-                  key={s}
-                  onClick={() => { setInput(s); setTimeout(() => send(), 100) }}
-                  className="rounded-full text-xs px-3.5 py-1.5 bg-muted/40 border border-border/50 hover:bg-primary/10 hover:border-primary/30 transition-all text-foreground/80 font-medium"
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        {messages.map((m, i) => (
-          <MessageBubble key={i} m={m} index={i} />
-        ))}
-        {loading && <TypingIndicator />}
-        <div ref={endRef} />
-      </div>
-      <div className="border-t border-border/50 p-3 sm:p-4 bg-card/90 backdrop-blur-xs">
-        <ChatInput
-          value={input}
-          onChange={setInput}
-          onSend={send}
-          loading={loading}
-          placeholder="Ask an academic question or request a quiz…"
-        />
-      </div>
-    </div>
+    <GuideChatTab
+      action="exam"
+      icon={<GraduationCap className="h-6 w-6 text-white" />}
+      introText="Student & Exam mode provides academic summaries, structured breakdowns, and interactive quizzes."
+      placeholder="Ask an academic question or request a quiz…"
+      suggestions={[
+        'Quiz me on Chapter 2 of the Gita',
+        'Explain Nishkama Karma for my philosophy paper',
+        'What are the 3 Gunas? Give real-world examples',
+        'Summarize the difference between Sankhya and Yoga',
+      ]}
+    />
   )
 }
 
 // ── Message Bubble ───────────────────────────────────────────────
 
-function MessageBubble({ m, index }: { m: Message; index: number }) {
+function resolveVerseRoute(v: StreamFoundVerse): {
+  view: 'gita' | 'upanishad' | 'chalisa' | 'baan' | 'tandav'
+  params?: Record<string, string>
+} {
+  switch (v.source) {
+    case 'Upanishads':
+      return { view: 'upanishad' }
+    case 'Hanuman Chalisa':
+      return { view: 'chalisa' }
+    case 'Bajrang Baan':
+      return { view: 'baan' }
+    case 'Shiv Tandav Stotram':
+      return { view: 'tandav' }
+    default: {
+      const ch = v.chapter || parseInt(v.id.split('.')[0], 10) || 1
+      return { view: 'gita', params: { chapter: String(ch), verse: v.id } }
+    }
+  }
+}
+
+function MessageBubble({ m }: { m: Message }) {
   const { navigate } = useNav()
 
   if (m.role === 'user') {
@@ -625,28 +639,43 @@ function MessageBubble({ m, index }: { m: Message; index: number }) {
       </div>
       <div className="max-w-[85%] space-y-2">
         <div className="rounded-2xl rounded-tl-xs bg-muted/50 border border-border/40 px-4 py-3 leading-relaxed text-foreground shadow-xs">
-          <AnimatedMessageText content={m.content} speed={25} />
+          {m.streaming && !m.content ? (
+            <div className="typing-indicator py-1">
+              <span className="typing-dot" />
+              <span className="typing-dot" />
+              <span className="typing-dot" />
+            </div>
+          ) : (
+            <StreamingMessageText content={m.content} streaming={m.streaming} />
+          )}
         </div>
         {m.foundVerses && m.foundVerses.length > 0 && (
           <div className="space-y-2 pt-1">
             <p className="text-[10px] uppercase tracking-widest text-muted-foreground/80 px-1 flex items-center gap-1.5 font-semibold">
               <BookOpen className="h-3 w-3 text-primary" /> Sacred References
             </p>
-            {m.foundVerses.map((v) => (
-              <button
-                key={v.id}
-                onClick={() => navigate('gita', { chapter: String(v.chapter), verse: v.id })}
-                className="block w-full text-left rounded-2xl border border-border/60 bg-card hover:border-primary/40 hover:bg-primary/[0.02] transition-all p-3.5 group shadow-xs"
-              >
-                <div className="flex items-center gap-2 mb-1">
-                  <Badge variant="outline" className="font-mono text-[10px] text-primary border-primary/30">{v.id}</Badge>
-                  <span className="text-[10px] text-primary font-medium group-hover:underline transition-colors">
-                    Read in context →
-                  </span>
-                </div>
-                <p className="text-xs text-foreground/85 line-clamp-2 leading-relaxed">{v.english}</p>
-              </button>
-            ))}
+            {m.foundVerses.map((v, idx) => {
+              const target = resolveVerseRoute(v)
+              return (
+                <button
+                  key={`${v.source ?? 'verse'}-${v.id}-${idx}`}
+                  onClick={() => navigate(target.view, target.params)}
+                  className="block w-full text-left rounded-2xl border border-border/60 bg-card hover:border-primary/40 hover:bg-primary/[0.02] transition-all p-3.5 group shadow-xs cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 mb-1">
+                    <Badge variant="outline" className="font-mono text-[10px] text-primary border-primary/30">
+                      {v.source ? `${v.source} · ${v.id}` : v.id}
+                    </Badge>
+                    <span className="text-[10px] text-primary font-medium group-hover:underline transition-colors">
+                      Read in context →
+                    </span>
+                  </div>
+                  <p className="text-xs text-foreground/85 line-clamp-2 leading-relaxed">
+                    {v.english || v.text}
+                  </p>
+                </button>
+              )
+            })}
           </div>
         )}
       </div>

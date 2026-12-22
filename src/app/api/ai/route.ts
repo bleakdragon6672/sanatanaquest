@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createSpiritualGuideCompletion } from '@/lib/ai-service'
+import {
+  createSpiritualGuideCompletion,
+  createSpiritualGuideStream,
+  type AIMessage,
+} from '@/lib/ai-service'
 import { allVerses, topicIndex, type Verse } from '@/lib/gita-data'
 import { allUpanishadVerses, type UpanishadVerse } from '@/lib/upanishad-data'
 import { hanumanChalisaVerses, type ChalisaVerse } from '@/lib/hanuman-chalisa-data'
@@ -10,8 +14,15 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
+interface HistoryMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
 interface RequestBody {
   action: 'explain' | 'ask' | 'exam' | 'reflection'
+  stream?: boolean
+  history?: HistoryMessage[]
   verse?: { id: string; sanskrit: string; transliteration: string; english: string; chapter: number; verseNum: number }
   question?: string
   mode?: 'simple' | 'beginner' | 'student' | 'application'
@@ -116,6 +127,9 @@ English: ${verse.english}${verse.meaning ? `\nInsight: ${verse.meaning}` : ''}`
 interface SearchResult {
   source: string
   id: string
+  chapter: number
+  verse: number
+  english: string
   text: string
   score: number
 }
@@ -175,6 +189,9 @@ function searchAllScriptures(question: string, maxResults = 5): SearchResult[] {
       results.push({
         source: 'Bhagavad Gita',
         id: `${verse.chapter}.${verse.verse}`,
+        chapter: verse.chapter,
+        verse: verse.verse,
+        english: verse.english,
         text: `Bhagavad Gita ${verse.chapter}.${verse.verse}\nSanskrit: ${verse.sanskrit}\nEnglish: ${verse.english}${verse.meaning ? `\nInsight: ${verse.meaning}` : ''}`,
         score: total,
       })
@@ -188,6 +205,9 @@ function searchAllScriptures(question: string, maxResults = 5): SearchResult[] {
       results.push({
         source: 'Upanishads',
         id: verse.id,
+        chapter: 0,
+        verse: 0,
+        english: verse.english,
         text: `Upanishad — ${verse.id}\nSanskrit: ${verse.sanskrit}\nEnglish: ${verse.english}`,
         score,
       })
@@ -201,6 +221,9 @@ function searchAllScriptures(question: string, maxResults = 5): SearchResult[] {
       results.push({
         source: 'Hanuman Chalisa',
         id: verse.id,
+        chapter: 0,
+        verse: verse.number,
+        english: verse.english,
         text: `Hanuman Chalisa — ${verse.type === 'doha' ? 'Doha' : 'Chaupai'} ${verse.number}\nAwadhi: ${verse.awadhi}\nEnglish: ${verse.english}`,
         score,
       })
@@ -214,6 +237,9 @@ function searchAllScriptures(question: string, maxResults = 5): SearchResult[] {
       results.push({
         source: 'Bajrang Baan',
         id: verse.id,
+        chapter: 0,
+        verse: verse.number,
+        english: verse.english,
         text: `Bajrang Baan — ${verse.type === 'doha' ? 'Doha' : 'Chaupai'} ${verse.number}\nAwadhi: ${verse.awadhi}\nEnglish: ${verse.english}`,
         score,
       })
@@ -227,6 +253,9 @@ function searchAllScriptures(question: string, maxResults = 5): SearchResult[] {
       results.push({
         source: 'Shiv Tandav Stotram',
         id: verse.id,
+        chapter: 0,
+        verse: verse.number,
+        english: verse.english,
         text: `Shiv Tandav Stotram — Stanza ${verse.number}\nSanskrit: ${verse.sanskrit}\nEnglish: ${verse.english}`,
         score,
       })
@@ -334,6 +363,9 @@ export async function POST(req: NextRequest) {
     if (body.activities !== undefined && (!Array.isArray(body.activities) || body.activities.length > 100)) {
       return NextResponse.json({ error: 'Activities must be an array up to 100 items.' }, { status: 400 })
     }
+    if (body.history !== undefined && (!Array.isArray(body.history) || body.history.length > 12)) {
+      return NextResponse.json({ error: 'Conversation history must be an array up to 12 items.' }, { status: 400 })
+    }
 
     let userPrompt = ''
     let searchResults: SearchResult[] = []
@@ -425,6 +457,94 @@ Be personal, warm, and specific — never generic. Speak directly to "you."`
       return NextResponse.json({ error: 'Invalid action or missing parameters' }, { status: 400 })
     }
 
+    const versesPayload = searchResults.map((r) => ({
+      source: r.source,
+      id: r.id,
+      chapter: r.chapter,
+      verse: r.verse,
+      english: r.english,
+      text: r.text,
+    }))
+
+    const wantsStream =
+      body.stream === true ||
+      (req.headers.get('accept') ?? '').includes('text/event-stream')
+
+    if (wantsStream) {
+      const historyMessages: AIMessage[] = (body.history ?? [])
+        .filter(
+          (m) =>
+            m &&
+            (m.role === 'user' || m.role === 'assistant') &&
+            typeof m.content === 'string' &&
+            m.content.trim().length > 0,
+        )
+        .slice(-8)
+        .map((m) => ({
+          role: m.role,
+          content: m.content.slice(0, 2000),
+        }))
+
+      const messages: AIMessage[] = [
+        { role: 'system', content: SYSTEM_PROMPT },
+        ...historyMessages,
+        { role: 'user', content: userPrompt },
+      ]
+
+      const { provider, model, stream } = await createSpiritualGuideStream(
+        messages,
+        { max_tokens: 1500, temperature: 0.7 },
+        req.signal,
+      )
+
+      const encoder = new TextEncoder()
+      const sseStream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const sendEvent = (event: string, data: unknown) => {
+            controller.enqueue(
+              encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
+            )
+          }
+
+          sendEvent('meta', { verses: versesPayload, provider, model })
+
+          try {
+            for await (const delta of stream) {
+              if (req.signal.aborted) break
+              sendEvent('delta', { content: delta })
+            }
+            if (!req.signal.aborted) {
+              sendEvent('done', {})
+            }
+          } catch (streamErr) {
+            if (!req.signal.aborted) {
+              console.error(
+                'AI stream interrupted:',
+                streamErr instanceof Error ? streamErr.message : 'Unknown error',
+              )
+              sendEvent('error', {
+                error: 'The Spiritual Guide stream was interrupted. Please try again.',
+              })
+            }
+          } finally {
+            controller.close()
+          }
+        },
+        cancel() {
+          void stream.return(undefined).catch(() => {})
+        },
+      })
+
+      return new Response(sseStream, {
+        headers: {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no',
+        },
+      })
+    }
+
     const completion = await createSpiritualGuideCompletion(SYSTEM_PROMPT, userPrompt, {
       max_tokens: 1500,
       temperature: 0.7,
@@ -435,11 +555,7 @@ Be personal, warm, and specific — never generic. Speak directly to "you."`
     // Return the AI response along with the verses that were found (for ask/exam)
     return NextResponse.json({
       content: text || 'May your quest be blessed. 🙏',
-      verses: searchResults.map((r) => ({
-        source: r.source,
-        id: r.id,
-        text: r.text,
-      })),
+      verses: versesPayload,
     })
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Unknown error'

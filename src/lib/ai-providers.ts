@@ -26,9 +26,12 @@ export interface AIProviderConfig {
   /** Convert the common request into this provider's wire format. */
   prepareRequest: (
     req: CommonRequest,
+    stream?: boolean,
   ) => { url: string; headers: Record<string, string>; body: unknown }
-  /** Extract content and model name from the raw response. */
+  /** Extract content and model name from a non-streaming response. */
   parseResponse: (rawBody: unknown) => ProviderResponse
+  /** Extract a text delta from a parsed SSE chunk JSON object. */
+  extractStreamDelta: (rawChunk: unknown) => string
   /** Check if this provider is properly configured (has API key). */
   isConfigured: boolean
   /** Request timeout in milliseconds. Default 30_000. */
@@ -71,7 +74,26 @@ function messagesToPrompt(messages: AIMessage[]): string {
     .join('\n\n')
 }
 
-// ── OpenAI-compatible provider factory ───────────────────────────────
+// ── OpenAI-compatible provider helpers ───────────────────────────────
+
+function parseOpenAICompatibleResponse(rawBody: unknown, fallbackModel: string): ProviderResponse {
+  const body = rawBody as Record<string, unknown>
+  const choices = body?.choices as Array<Record<string, unknown>> | undefined
+  const message = choices?.[0]?.message as Record<string, unknown> | undefined
+  return {
+    content: (message?.content as string) ?? '',
+    model: (body?.model as string) ?? fallbackModel,
+  }
+}
+
+function extractOpenAICompatibleDelta(rawChunk: unknown): string {
+  const chunk = rawChunk as Record<string, unknown>
+  const choices = chunk?.choices as Array<Record<string, unknown>> | undefined
+  const delta = choices?.[0]?.delta as Record<string, unknown> | undefined
+  if (typeof delta?.content === 'string') return delta.content
+  const message = choices?.[0]?.message as Record<string, unknown> | undefined
+  return typeof message?.content === 'string' ? message.content : ''
+}
 
 function openAICompatible(
   name: string,
@@ -85,7 +107,7 @@ function openAICompatible(
     baseURL,
     model,
     isConfigured: !!apiKey,
-    prepareRequest(req: CommonRequest) {
+    prepareRequest(req: CommonRequest, stream = false) {
       return {
         url: `${baseURL}/chat/completions`,
         headers: {
@@ -97,18 +119,14 @@ function openAICompatible(
           messages: req.messages,
           temperature: req.temperature,
           max_tokens: req.max_tokens,
+          ...(stream ? { stream: true } : {}),
         },
       }
     },
     parseResponse(rawBody: unknown): ProviderResponse {
-      const body = rawBody as Record<string, unknown>
-      const choices = body?.choices as Array<Record<string, unknown>> | undefined
-      const message = choices?.[0]?.message as Record<string, unknown> | undefined
-      return {
-        content: (message?.content as string) ?? '',
-        model: (body?.model as string) ?? model,
-      }
+      return parseOpenAICompatibleResponse(rawBody, model)
     },
+    extractStreamDelta: extractOpenAICompatibleDelta,
   }
 }
 
@@ -170,7 +188,7 @@ export function createProviderConfigs(): AIProviderConfig[] {
       model: nvidiaModel,
       isConfigured: !!nvidiaKey,
       timeoutMs: 60_000,
-      prepareRequest(req: CommonRequest) {
+      prepareRequest(req: CommonRequest, stream = false) {
         return {
           url: `${nvidiaBase}/chat/completions`,
           headers: {
@@ -182,18 +200,14 @@ export function createProviderConfigs(): AIProviderConfig[] {
             messages: req.messages,
             temperature: req.temperature,
             max_tokens: req.max_tokens,
+            ...(stream ? { stream: true } : {}),
           },
         }
       },
       parseResponse(rawBody: unknown): ProviderResponse {
-        const body = rawBody as Record<string, unknown>
-        const choices = body?.choices as Array<Record<string, unknown>> | undefined
-        const message = choices?.[0]?.message as Record<string, unknown> | undefined
-        return {
-          content: (message?.content as string) ?? '',
-          model: (body?.model as string) ?? nvidiaModel,
-        }
+        return parseOpenAICompatibleResponse(rawBody, nvidiaModel)
       },
+      extractStreamDelta: extractOpenAICompatibleDelta,
     },
 
     // 3. Groq (OpenAI-compatible)
@@ -211,7 +225,7 @@ export function createProviderConfigs(): AIProviderConfig[] {
       baseURL: 'https://api-inference.huggingface.co/models',
       model: 'mistralai/Mistral-7B-Instruct-v0.3',
       isConfigured: !!hfKey,
-      prepareRequest(req: CommonRequest) {
+      prepareRequest(req: CommonRequest, stream = false) {
         return {
           url: `${this.baseURL}/${this.model}/v1/chat/completions`,
           headers: {
@@ -223,18 +237,14 @@ export function createProviderConfigs(): AIProviderConfig[] {
             messages: req.messages,
             temperature: req.temperature,
             max_tokens: req.max_tokens,
+            ...(stream ? { stream: true } : {}),
           },
         }
       },
       parseResponse(rawBody: unknown): ProviderResponse {
-        const body = rawBody as Record<string, unknown>
-        const choices = body?.choices as Array<Record<string, unknown>> | undefined
-        const message = choices?.[0]?.message as Record<string, unknown> | undefined
-        return {
-          content: (message?.content as string) ?? '',
-          model: (body?.model as string) ?? this.model,
-        }
+        return parseOpenAICompatibleResponse(rawBody, this.model)
       },
+      extractStreamDelta: extractOpenAICompatibleDelta,
     },
 
     // 5. OpenRouter (OpenAI-compatible with custom headers)
@@ -246,32 +256,28 @@ export function createProviderConfigs(): AIProviderConfig[] {
         ? process.env.AI_MODEL
         : 'liquid/lfm-2.5-2.6b:free',
       isConfigured: !!openrouterKey,
-      prepareRequest(req: CommonRequest) {
+      prepareRequest(req: CommonRequest, stream = false) {
         return {
           url: `${openrouterBase}/chat/completions`,
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${openrouterKey ?? ''}`,
-            'HTTP-Referer': process.env.SITE_URL ?? 'https://sanatanaquest.app',
-            'X-Title': 'SanatanaQuest Spiritual Guide',
+            'HTTP-Referer': process.env.SITE_URL ?? 'https://vedicquest.vercel.app',
+            'X-Title': 'Vedic Quest Spiritual Guide',
           },
           body: {
             model: this.model,
             messages: req.messages,
             temperature: req.temperature,
             max_tokens: req.max_tokens,
+            ...(stream ? { stream: true } : {}),
           },
         }
       },
       parseResponse(rawBody: unknown): ProviderResponse {
-        const body = rawBody as Record<string, unknown>
-        const choices = body?.choices as Array<Record<string, unknown>> | undefined
-        const message = choices?.[0]?.message as Record<string, unknown> | undefined
-        return {
-          content: (message?.content as string) ?? '',
-          model: (body?.model as string) ?? this.model,
-        }
+        return parseOpenAICompatibleResponse(rawBody, this.model)
       },
+      extractStreamDelta: extractOpenAICompatibleDelta,
     },
 
     // 6. Google AI Studio / Gemini (non-OpenAI format — key passed in header, never URL)
@@ -281,15 +287,17 @@ export function createProviderConfigs(): AIProviderConfig[] {
       baseURL: 'https://generativelanguage.googleapis.com/v1beta',
       model: 'gemini-2.0-flash',
       isConfigured: !!googleKey,
-      prepareRequest(req: CommonRequest) {
+      prepareRequest(req: CommonRequest, stream = false) {
         const systemMessages = req.messages.filter((m) => m.role === 'system')
         const nonSystemMessages = req.messages.filter((m) => m.role !== 'system')
         const systemInstruction = systemMessages
           .map((m) => m.content)
           .join('\n')
 
+        const endpoint = stream ? 'streamGenerateContent?alt=sse' : 'generateContent'
+
         return {
-          url: `${this.baseURL}/models/${this.model}:generateContent`,
+          url: `${this.baseURL}/models/${this.model}:${endpoint}`,
           headers: {
             'Content-Type': 'application/json',
             'x-goog-api-key': this.apiKey ?? '',
@@ -319,21 +327,29 @@ export function createProviderConfigs(): AIProviderConfig[] {
           model: this.model,
         }
       },
+      extractStreamDelta(rawChunk: unknown): string {
+        const chunk = rawChunk as Record<string, unknown>
+        const candidates = chunk?.candidates as Array<Record<string, unknown>> | undefined
+        const content = candidates?.[0]?.content as Record<string, unknown> | undefined
+        const parts = content?.parts as Array<Record<string, unknown>> | undefined
+        return parts?.map((p) => (typeof p.text === 'string' ? p.text : '')).join('') ?? ''
+      },
     },
   ].filter((p) => p.isConfigured)
 }
 
 // ── Fallback Engine ──────────────────────────────────────────────────
 
-export async function callProvider(
+async function fetchProvider(
   provider: AIProviderConfig,
   req: CommonRequest,
+  stream: boolean,
   signal?: AbortSignal,
-): Promise<ProviderResponse> {
-  const { url, headers, body } = provider.prepareRequest(req)
+): Promise<Response> {
+  const { url, headers, body } = provider.prepareRequest(req, stream)
   const timeoutMs = provider.timeoutMs ?? 30_000
 
-  console.log(`[AI] Calling ${provider.name} (${provider.model})`)
+  console.log(`[AI] Calling ${provider.name} (${provider.model})${stream ? ' [stream]' : ''}`)
 
   const controller = new AbortController()
   const timeout = setTimeout(() => {
@@ -341,9 +357,14 @@ export async function callProvider(
     controller.abort()
   }, timeoutMs)
 
-  // Link parent signal so the whole chain can be cancelled
+  const onParentAbort = () => controller.abort()
   if (signal) {
-    signal.addEventListener('abort', () => controller.abort(), { once: true })
+    if (signal.aborted) {
+      clearTimeout(timeout)
+      controller.abort()
+    } else {
+      signal.addEventListener('abort', onParentAbort, { once: true })
+    }
   }
 
   let response: Response
@@ -355,16 +376,22 @@ export async function callProvider(
       signal: controller.signal,
     })
   } catch (err: unknown) {
+    clearTimeout(timeout)
+    if (signal) signal.removeEventListener('abort', onParentAbort)
     const errMsg = err instanceof Error ? err.message : 'Network error'
     console.error(`[AI] ${provider.name} fetch failed (${errMsg}) — falling through to next provider.`)
     throw err
-  } finally {
-    clearTimeout(timeout)
+  }
+
+  clearTimeout(timeout)
+  if (signal && !stream) {
+    signal.removeEventListener('abort', onParentAbort)
   }
 
   console.log(`[AI] ${provider.name} ← ${response.status}`)
 
   if (!response.ok) {
+    if (signal) signal.removeEventListener('abort', onParentAbort)
     const errorText = await response.text().catch(() => 'Unknown error')
     const status = response.status
     console.error(`[AI] ${provider.name} error (${status}): ${errorText.substring(0, 240)}`)
@@ -377,14 +404,112 @@ export async function callProvider(
       )
     }
 
-    // 429 or 5xx — retryable
     throw new Error(`${provider.name} API error (${status})`)
   }
 
+  return response
+}
+
+export async function callProvider(
+  provider: AIProviderConfig,
+  req: CommonRequest,
+  signal?: AbortSignal,
+): Promise<ProviderResponse> {
+  const response = await fetchProvider(provider, req, false, signal)
   const rawBody = await response.json()
   const result = provider.parseResponse(rawBody)
 
   console.log(`[AI] ${provider.name} handled request (model: ${result.model})`)
 
   return result
+}
+
+async function* iterateSSEChunks(
+  body: ReadableStream<Uint8Array>,
+  extractDelta: (chunk: unknown) => string,
+): AsyncGenerator<string> {
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split(/\r?\n/)
+      buffer = lines.pop() ?? ''
+
+      for (const line of lines) {
+        const trimmed = line.trim()
+        if (!trimmed || trimmed.startsWith(':') || !trimmed.startsWith('data:')) {
+          continue
+        }
+        const data = trimmed.slice(5).trim()
+        if (!data || data === '[DONE]') continue
+
+        try {
+          const parsed: unknown = JSON.parse(data)
+          const parsedObj = parsed as Record<string, unknown>
+          if (parsedObj?.error) {
+            const errObj = parsedObj.error as Record<string, unknown>
+            throw new Error(
+              typeof errObj?.message === 'string' ? errObj.message : 'Upstream stream error',
+            )
+          }
+          const delta = extractDelta(parsed)
+          if (delta) {
+            yield delta
+          }
+        } catch (err) {
+          if (err instanceof SyntaxError) {
+            continue
+          }
+          throw err
+        }
+      }
+    }
+
+    if (buffer.trim().startsWith('data:')) {
+      const data = buffer.trim().slice(5).trim()
+      if (data && data !== '[DONE]') {
+        try {
+          const delta = extractDelta(JSON.parse(data))
+          if (delta) yield delta
+        } catch {
+          // ignore trailing partial frame
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+export async function openProviderStream(
+  provider: AIProviderConfig,
+  req: CommonRequest,
+  signal?: AbortSignal,
+): Promise<{ model: string; stream: AsyncGenerator<string> }> {
+  const response = await fetchProvider(provider, req, true, signal)
+  if (!response.body) {
+    throw new Error(`${provider.name} returned an empty response body`)
+  }
+  const contentType = response.headers.get('content-type') ?? ''
+
+  // Some OpenAI-compatible proxies ignore stream=true and return a single JSON response
+  if (contentType.includes('application/json')) {
+    const rawBody = await response.json()
+    const parsed = provider.parseResponse(rawBody)
+    async function* singleChunk(): AsyncGenerator<string> {
+      if (parsed.content) yield parsed.content
+    }
+    return { model: parsed.model, stream: singleChunk() }
+  }
+
+  return {
+    model: provider.model,
+    stream: iterateSSEChunks(response.body, (chunk) => provider.extractStreamDelta(chunk)),
+  }
 }
