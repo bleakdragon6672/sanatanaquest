@@ -37,9 +37,11 @@ export function UserMenu() {
   const store = useStore()
   const [authModalOpen, setAuthModalOpen] = useState(false)
   const [authMode, setAuthMode] = useState<AuthMode>('login')
+  const [authInstance, setAuthInstance] = useState(0)
 
   const openAuth = (mode: AuthMode) => {
     setAuthMode(mode)
+    setAuthInstance((n) => n + 1)
     setAuthModalOpen(true)
   }
 
@@ -93,7 +95,7 @@ export function UserMenu() {
         </DropdownMenu>
 
         <AuthModal
-          key={authMode}
+          key={`${authMode}-${authInstance}`}
           open={authModalOpen}
           onOpenChange={setAuthModalOpen}
           defaultMode={authMode}
