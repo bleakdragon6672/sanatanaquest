@@ -1,8 +1,10 @@
 'use client'
 
+import { useEffect } from 'react'
 import dynamic from 'next/dynamic'
 import { useNav, NavProvider, type ViewKey } from '@/components/nav-context'
 import { Sidebar, MobileNavProvider, MobileNavTrigger, MobileNavDrawer } from '@/components/sidebar'
+import { PillarSubNav } from '@/components/pillar-sub-nav'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { HomeView } from '@/components/views/home-view'
 import { GitaView } from '@/components/views/gita-view'
@@ -72,6 +74,17 @@ function TopBar() {
   const totalXp = useStore((s) => s.totalXp)
   const streak = useStore((s) => s.currentStreak)
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        navigate('search')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [navigate])
+
   const viewTitles: Record<string, { title: string; sanskrit: string }> = {
     home: { title: 'Dashboard', sanskrit: 'गृहम्' },
     gita: { title: 'Bhagavad Gita', sanskrit: 'श्रीमद्भगवद्गीता' },
@@ -119,36 +132,39 @@ function TopBar() {
           <button
             onClick={() => navigate('gita')}
             className={cn(
-              'hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-200',
+              'hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-200 cursor-pointer',
               view === 'gita'
                 ? 'bg-primary/15 text-primary font-semibold shadow-xs'
                 : 'text-muted-foreground hover:text-primary hover:bg-muted/60'
             )}
             title="Read Bhagavad Gita"
+            aria-label="Read Bhagavad Gita"
           >
             <BookOpen className="h-4 w-4" />
           </button>
           <button
             onClick={() => navigate('soundscapes')}
             className={cn(
-              'hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-200',
+              'hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-200 cursor-pointer',
               view === 'soundscapes'
                 ? 'bg-primary/15 text-primary font-semibold shadow-xs'
                 : 'text-muted-foreground hover:text-primary hover:bg-muted/60'
             )}
             title="Sacred Soundscapes (432Hz Om, Tanpura, Flute)"
+            aria-label="Sacred Soundscapes"
           >
             <Headphones className="h-4 w-4" />
           </button>
           <button
             onClick={() => navigate('search')}
             className={cn(
-              'hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-200',
+              'hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-200 cursor-pointer',
               view === 'search'
                 ? 'bg-primary/15 text-primary font-semibold shadow-xs'
                 : 'text-muted-foreground hover:text-primary hover:bg-muted/60'
             )}
-            title="Search Scripture"
+            title="Search Scripture (⌘K)"
+            aria-label="Search Scripture"
           >
             <Search className="h-4 w-4" />
           </button>
@@ -259,6 +275,7 @@ function AppShell() {
       <div className="flex-1 flex flex-col min-w-0 relative z-10">
         {!isZen && <TopBar />}
         <main id="main-scroll" className={cn('flex-1 px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-6 w-full mx-auto', widthClass)}>
+          <PillarSubNav />
           <div key={view} className="animate-slide-up">
             <ViewRouter />
           </div>
