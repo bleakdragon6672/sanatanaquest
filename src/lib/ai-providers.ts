@@ -165,21 +165,27 @@ export function createProviderConfigs(): AIProviderConfig[] {
   const geminiModel = process.env.GEMINI_MODEL ?? 'gemini-3.8-flash'
 
   return [
-    // 0a. Kira AI (kira-mini-1.0) — user-selected primary model
-    openAICompatible(
-      'kira',
-      kiraKey,
-      kiraBase,
-      kiraModel,
-    ),
+    // 0a. Kira AI (kira-mini-1.0) — user-selected primary model (short timeout if stalled)
+    {
+      ...openAICompatible(
+        'kira',
+        kiraKey,
+        kiraBase,
+        kiraModel,
+      ),
+      timeoutMs: 6_000,
+    },
 
     // 0b. Kira AI Qwen Fallback — instant backup on the same Kira key if kira-mini-1.0 is overloaded
-    openAICompatible(
-      'kira-qwen',
-      kiraKey,
-      kiraBase,
-      kiraFallbackModel,
-    ),
+    {
+      ...openAICompatible(
+        'kira-qwen',
+        kiraKey,
+        kiraBase,
+        kiraFallbackModel,
+      ),
+      timeoutMs: 8_000,
+    },
 
     // 1. OpenAI (OpenAI-compatible)
     openAICompatible(
@@ -246,7 +252,7 @@ export function createProviderConfigs(): AIProviderConfig[] {
           process.env.AI_MODEL!.includes(retired),
         )
           ? process.env.AI_MODEL
-          : 'openrouter/free',
+          : 'google/gemma-4-26b-a4b-it:free',
       isConfigured: !!openrouterKey,
       prepareRequest(req: CommonRequest, stream = false) {
         return {
@@ -279,6 +285,7 @@ export function createProviderConfigs(): AIProviderConfig[] {
       baseURL: 'https://generativelanguage.googleapis.com/v1beta',
       model: geminiModel,
       isConfigured: !!googleKey,
+      timeoutMs: 15_000,
       prepareRequest(req: CommonRequest, stream = false) {
         const systemMessages = req.messages.filter((m) => m.role === 'system')
         const nonSystemMessages = req.messages.filter((m) => m.role !== 'system')
@@ -305,6 +312,9 @@ export function createProviderConfigs(): AIProviderConfig[] {
             generationConfig: {
               temperature: req.temperature,
               maxOutputTokens: req.max_tokens,
+              thinkingConfig: {
+                thinkingLevel: 'LOW',
+              },
             },
           },
         }

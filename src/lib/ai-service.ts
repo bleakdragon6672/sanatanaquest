@@ -110,7 +110,7 @@ export async function createChatCompletion(
   )
 }
 
-const FIRST_TOKEN_TIMEOUT_MS = 8_000
+const DEFAULT_FIRST_TOKEN_TIMEOUT_MS = 12_000
 
 export async function createChatCompletionStream(
   request: AICompletionRequest,
@@ -126,6 +126,7 @@ export async function createChatCompletionStream(
   }
 
   let lastError: Error | null = null
+  const nonRetryableProviders = new Set<string>()
 
   for (const provider of providers) {
     if (signal?.aborted) {
@@ -133,6 +134,10 @@ export async function createChatCompletionStream(
     }
 
     const label = `${provider.name} (${provider.model})`
+    const attemptTimeoutMs = Math.min(
+      provider.timeoutMs ?? DEFAULT_FIRST_TOKEN_TIMEOUT_MS,
+      DEFAULT_FIRST_TOKEN_TIMEOUT_MS,
+    )
     const attemptController = new AbortController()
     const onParentAbort = () => attemptController.abort()
     signal?.addEventListener('abort', onParentAbort, { once: true })
@@ -140,9 +145,9 @@ export async function createChatCompletionStream(
     let timedOut = false
     const firstTokenTimer = setTimeout(() => {
       timedOut = true
-      console.warn(`[AI] ${label} did not emit first token within ${FIRST_TOKEN_TIMEOUT_MS / 1000}s — failing over`)
+      console.warn(`[AI] ${label} did not emit first token within ${attemptTimeoutMs / 1000}s — failing over`)
       attemptController.abort()
-    }, FIRST_TOKEN_TIMEOUT_MS)
+    }, attemptTimeoutMs)
 
     try {
       const { model, stream } = await openProviderStream(provider, common, attemptController.signal)
@@ -195,6 +200,7 @@ export async function createChatCompletionStream(
           : new Error(String(err))
 
       if (!timedOut && !isRetryableError(err)) {
+        nonRetryableProviders.add(provider.name)
         console.warn(`[AI] ${label} non-retryable error: ${lastError.message}`)
         continue
       }
@@ -209,22 +215,27 @@ export async function createChatCompletionStream(
     }
   }
 
-  // Final safety net: if every streaming attempt failed/stalled (e.g. proxy doesn't flush SSE),
-  // try a fast non-streaming completion across the configured providers.
-  try {
-    const fallback = await createChatCompletion(request)
-    if (fallback.content) {
-      async function* singleChunk(): AsyncGenerator<string> {
-        yield fallback.content
-      }
-      return {
-        provider: fallback.provider,
-        model: fallback.model,
-        stream: singleChunk(),
-      }
+  // Final safety net: try non-streaming ONLY for providers that did not fail with 400/401/403/404 or timeout
+  for (const provider of providers) {
+    if (signal?.aborted) break
+    if (nonRetryableProviders.has(provider.name) || provider.name === 'kira' || provider.name === 'kira-qwen') {
+      continue
     }
-  } catch (fallbackErr) {
-    lastError = fallbackErr instanceof Error ? fallbackErr : new Error(String(fallbackErr))
+    try {
+      const result = await callProvider(provider, common, signal)
+      if (result.content) {
+        async function* singleChunk(): AsyncGenerator<string> {
+          yield result.content
+        }
+        return {
+          provider: provider.name as AIProvider,
+          model: result.model,
+          stream: singleChunk(),
+        }
+      }
+    } catch (fallbackErr) {
+      lastError = fallbackErr instanceof Error ? fallbackErr : new Error(String(fallbackErr))
+    }
   }
 
   console.error(`[AI] All stream providers failed. Last error: ${lastError?.message ?? 'unknown'}`)
