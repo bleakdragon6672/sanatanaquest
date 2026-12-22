@@ -1970,4 +1970,49 @@ textarea:focus-visible {
   animation: pulseSubtle 3.5s ease-in-out infinite;
 }
 
+@keyframes sacredMoteRise {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.6);
+  }
+  30% {
+    opacity: 0.75;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-90px) scale(1.1);
+  }
+}
+
+@keyframes sacredSlowSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes sacredReverseSpin {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+.animate-sacred-spin {
+  animation: sacredSlowSpin 48s linear infinite;
+}
+
+.animate-sacred-reverse-spin {
+  animation: sacredReverseSpin 64s linear infinite;
+}
+
+.animate-sacred-mote {
+  animation: sacredMoteRise var(--mote-duration, 4s) ease-out infinite;
+  animation-delay: var(--mote-delay, 0s);
+}
+
 

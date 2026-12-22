@@ -1,13 +1,22 @@
 'use client'
 
-// UserMenu — top-bar user profile chip + dropdown account menu.
-// Shown only when the user is authenticated.
-//
-// Replaces the solitary logout icon button on mobile with a safe
-// dropdown menu that shows profile info, XP/streak summary, navigation
-// shortcuts to Profile and Treasury, and a safe Sign Out action.
+// UserMenu — top-bar account trigger beside the XP & streak pill.
+//   - When signed out: shows a refined Account / Sign In button that lets visitors
+//     open Sign In or Create Account in the redesigned AuthModal.
+//   - When signed in: shows the seeker's avatar chip with profile, treasury,
+//     PWA install, and sign-out actions.
 
-import { LogOut, User as UserIcon, Bookmark, Sparkles, Download } from 'lucide-react'
+import { useState } from 'react'
+import {
+  LogOut,
+  LogIn,
+  UserPlus,
+  User as UserIcon,
+  UserCircle2,
+  Bookmark,
+  Sparkles,
+  Download,
+} from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,6 +25,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { AuthModal, type AuthMode } from '@/components/auth/AuthScreen'
 import { useAuth } from '@/lib/auth-context'
 import { useStore } from '@/lib/store'
 import { useNav } from '@/components/nav-context'
@@ -24,10 +34,73 @@ import { toast } from 'sonner'
 export function UserMenu() {
   const { user, signOut } = useAuth()
   const { navigate } = useNav()
-  // Subscribe to the store so this component re-renders when XP or streak updates
   const store = useStore()
+  const [authModalOpen, setAuthModalOpen] = useState(false)
+  const [authMode, setAuthMode] = useState<AuthMode>('login')
 
-  if (!user) return null
+  const openAuth = (mode: AuthMode) => {
+    setAuthMode(mode)
+    setAuthModalOpen(true)
+  }
+
+  if (!user) {
+    return (
+      <>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              className="flex items-center gap-1.5 rounded-full p-1.5 sm:px-3 sm:py-1.5 border border-primary/25 bg-primary/10 hover:bg-primary/15 text-primary transition-all focus:outline-none focus:ring-2 focus:ring-primary/40 cursor-pointer"
+              title="Sign In or Create Account"
+              aria-label="Account sign in or sign up"
+            >
+              <UserCircle2 className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline text-xs font-semibold">Sign In</span>
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-56 p-1.5 shadow-lg border-border/60 rounded-2xl">
+            <DropdownMenuLabel className="font-normal py-1.5 px-2">
+              <p className="text-xs font-semibold text-foreground">Cloud Sanctuary</p>
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                Sync progress, journal &amp; leaderboard
+              </p>
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              className="cursor-pointer gap-2 rounded-xl"
+              onClick={() => openAuth('login')}
+            >
+              <LogIn className="h-4 w-4 text-primary" />
+              <span>Sign In</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              className="cursor-pointer gap-2 rounded-xl"
+              onClick={() => openAuth('signup')}
+            >
+              <UserPlus className="h-4 w-4 text-amber-500" />
+              <span>Create Account</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              className="cursor-pointer gap-2 rounded-xl"
+              onClick={() => {
+                window.dispatchEvent(new CustomEvent('pwa-install-prompt'))
+              }}
+            >
+              <Download className="h-4 w-4 text-muted-foreground" />
+              <span>Install App (PWA)</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        <AuthModal
+          key={authMode}
+          open={authModalOpen}
+          onOpenChange={setAuthModalOpen}
+          defaultMode={authMode}
+        />
+      </>
+    )
+  }
 
   const email = user.email ?? ''
   const displayName = user.user_metadata?.name || email.split('@')[0]
@@ -49,7 +122,7 @@ export function UserMenu() {
           </span>
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56 p-1.5 shadow-lg border-border/60">
+      <DropdownMenuContent align="end" className="w-56 p-1.5 shadow-lg border-border/60 rounded-2xl">
         <DropdownMenuLabel className="font-normal py-1 px-2">
           <div className="flex flex-col space-y-1">
             <p className="text-sm font-semibold leading-none">{displayName}</p>
@@ -64,21 +137,21 @@ export function UserMenu() {
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem
-          className="cursor-pointer gap-2"
+          className="cursor-pointer gap-2 rounded-xl"
           onClick={() => navigate('profile')}
         >
           <UserIcon className="h-4 w-4 text-muted-foreground" />
-          <span>My Profile & Stats</span>
+          <span>My Profile &amp; Stats</span>
         </DropdownMenuItem>
         <DropdownMenuItem
-          className="cursor-pointer gap-2"
+          className="cursor-pointer gap-2 rounded-xl"
           onClick={() => navigate('treasury')}
         >
           <Bookmark className="h-4 w-4 text-muted-foreground" />
           <span>Personal Treasury</span>
         </DropdownMenuItem>
         <DropdownMenuItem
-          className="cursor-pointer gap-2"
+          className="cursor-pointer gap-2 rounded-xl"
           onClick={() => {
             window.dispatchEvent(new CustomEvent('pwa-install-prompt'))
           }}
@@ -89,7 +162,7 @@ export function UserMenu() {
         <DropdownMenuSeparator />
         <DropdownMenuItem
           variant="destructive"
-          className="cursor-pointer gap-2 text-destructive focus:text-destructive"
+          className="cursor-pointer gap-2 text-destructive focus:text-destructive rounded-xl"
           onClick={() => {
             signOut()
             toast.success('Signed out. Your data is saved in the cloud.')

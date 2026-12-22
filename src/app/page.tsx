@@ -65,6 +65,7 @@ import { AmbientBackground } from '@/components/ambient-background'
 import { cn } from '@/lib/utils'
 import { XpGainOverlay, LevelUpOverlay, useXpTracker } from '@/components/xp-animations'
 import { MobileBottomNav } from '@/components/mobile-bottom-nav'
+import { SacredOpeningSplash } from '@/components/sacred-opening-splash'
 
 function TopBar() {
   const { view, navigate } = useNav()
@@ -288,6 +289,7 @@ export default function Home() {
   return (
     <AuthProvider>
       <AtmosphereProvider>
+        <SacredOpeningSplash />
         <AuthGate>
           <NavProvider>
             <AppShell />
