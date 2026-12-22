@@ -32,11 +32,28 @@
 //   /home/z/my-project/prisma/supabase_user_progress.sql
 
 import { ConvexHttpClient } from 'convex/browser'
+import type { ConvexReactClient } from 'convex/react'
 import { api } from '@/convex/_generated/api'
 import type { AuthUser as User } from '@/lib/auth-context'
 
+export function hashSeekerId(rawId: string): string {
+  if (rawId.startsWith('seeker-') || rawId.startsWith('community-')) {
+    return rawId
+  }
+  let h1 = 0x811c9dc5
+  let h2 = 0x9e3779b9
+  for (let i = 0; i < rawId.length; i++) {
+    const c = rawId.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 0x01000193)
+    h2 = Math.imul(h2 ^ c, 0x85ebca6b)
+  }
+  return `seeker-${(h1 >>> 0).toString(36)}-${(h2 >>> 0).toString(36)}`
+}
+
+type ConvexQueryMutationClient = Pick<ConvexReactClient, 'query' | 'mutation'> | ConvexHttpClient
+
 const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL
-const convexClient = convexUrl ? new ConvexHttpClient(convexUrl) : null
+const fallbackConvexClient = convexUrl ? new ConvexHttpClient(convexUrl) : null
 import {
   useStore,
   type ActivityLog,
@@ -111,11 +128,15 @@ export interface StoreSnapshot {
  * Returns null if no row exists OR if the load failed — caller should treat
  * null as "start fresh".
  */
-export async function loadCloudProgress(user: User): Promise<StoreSnapshot | null> {
-  if (!convexClient) return null
+export async function loadCloudProgress(
+  user: User,
+  client?: ConvexQueryMutationClient | null
+): Promise<StoreSnapshot | null> {
+  const activeClient = client ?? fallbackConvexClient
+  if (!activeClient) return null
 
   try {
-    const row = await convexClient.query(api.progress.getProgress, { userId: user.id })
+    const row = await activeClient.query(api.progress.getProgress, { userId: user.id })
     if (!row) return null
 
     const snapshot: StoreSnapshot = {
@@ -134,7 +155,7 @@ export async function loadCloudProgress(user: User): Promise<StoreSnapshot | nul
       journal: row.journal || [],
       challengeProgress: row.challengeProgress || {},
       unlockedSkills: row.unlockedSkills || [],
-      readingMode: row.readingMode || 'full',
+      readingMode: (row.readingMode as ReadingMode) || 'full',
       fontScale: row.fontScale || 1,
       lineSpacing: row.lineSpacing ?? 1.8,
       readingWidth: (row.readingWidth as ReadingWidth) || 'normal',
@@ -173,9 +194,11 @@ export function setCloudSyncBaseline(userId: string, snapshot: StoreSnapshot) {
 export async function saveCloudProgress(
   user: User,
   snapshot: StoreSnapshot,
-  force = false
+  force = false,
+  client?: ConvexQueryMutationClient | null
 ): Promise<{ error: string | null; skipped?: boolean }> {
-  if (!convexClient) return { error: null, skipped: true }
+  const activeClient = client ?? fallbackConvexClient
+  if (!activeClient) return { error: null, skipped: true }
 
   let signature = ''
   try {
@@ -186,7 +209,7 @@ export async function saveCloudProgress(
   } catch {}
 
   try {
-    await convexClient.mutation(api.progress.saveProgress, {
+    await activeClient.mutation(api.progress.saveProgress, {
       userId: user.id,
       userName: snapshot.userName,
       totalXp: snapshot.totalXp,
@@ -255,7 +278,8 @@ export function formatDisplayNameFromEmail(email: string): string {
  */
 export async function updateCloudUserName(
   user: User,
-  newName: string
+  newName: string,
+  client?: ConvexQueryMutationClient | null
 ): Promise<{ success: boolean; error?: string }> {
   const trimmed = newName.trim()
   if (!trimmed) {
@@ -266,9 +290,10 @@ export async function updateCloudUserName(
   useStore.getState().setUserName(trimmed)
 
   // 2. Update Convex if available
-  if (convexClient) {
+  const activeClient = client ?? fallbackConvexClient
+  if (activeClient) {
     try {
-      await convexClient.mutation(api.progress.updateUserName, {
+      await activeClient.mutation(api.progress.updateUserName, {
         userId: user.id,
         newName: trimmed,
       })

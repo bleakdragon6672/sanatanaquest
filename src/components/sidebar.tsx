@@ -298,7 +298,13 @@ export function MobileNavDrawer() {
       <div className="absolute left-0 top-0 h-full w-80 max-w-[85vw] bg-sidebar/98 backdrop-blur-xl border-r border-border/60 shadow-2xl flex flex-col">
         <div className="flex items-center justify-between pr-3">
           <Brand />
-          <Button variant="ghost" size="icon" onClick={() => setOpen(false)} className="rounded-full hover:bg-muted/60">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setOpen(false)}
+            aria-label="Close navigation menu"
+            className="rounded-full hover:bg-muted/60"
+          >
             <X className="h-5 w-5" />
           </Button>
         </div>

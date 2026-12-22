@@ -274,7 +274,13 @@ function ChapterReader({
       {/* Top bar */}
       <div className="flex items-center justify-between gap-3 sm:gap-4 flex-wrap">
         <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" onClick={onBack} className="rounded-full hover:bg-saffron-gradient-soft">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onBack}
+            aria-label="Back to chapter list"
+            className="rounded-full hover:bg-saffron-gradient-soft"
+          >
             <ChevronLeft className="h-5 w-5" />
           </Button>
           <div>

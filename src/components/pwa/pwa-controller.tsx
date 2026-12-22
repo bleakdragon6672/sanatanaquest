@@ -45,14 +45,36 @@ export function PwaController() {
       }
     }
 
-    // Delay prompt appearance so user gets first impression of the app
-    const timer = setTimeout(() => {
-      if (!isStand) {
-        setShowInstallBanner(true)
-      }
-    }, 15000)
+    // Delay prompt appearance until user enters the main app so it never overlaps AuthScreen
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let observer: MutationObserver | null = null
 
-    return () => clearTimeout(timer)
+    const scheduleBannerIfInApp = () => {
+      if (isStand || !document.getElementById('main-scroll')) return false
+      if (!timer) {
+        timer = setTimeout(() => {
+          if (!isStand && document.getElementById('main-scroll')) {
+            setShowInstallBanner(true)
+          }
+        }, 15000)
+      }
+      return true
+    }
+
+    if (!scheduleBannerIfInApp()) {
+      observer = new MutationObserver(() => {
+        if (scheduleBannerIfInApp() && observer) {
+          observer.disconnect()
+          observer = null
+        }
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+    }
+
+    return () => {
+      if (timer) clearTimeout(timer)
+      if (observer) observer.disconnect()
+    }
   }, [])
 
   // 2. Register Service Worker & handle updates
@@ -161,7 +183,9 @@ export function PwaController() {
     const handleBeforeInstall = (e: Event) => {
       e.preventDefault()
       setDeferredPrompt(e as BeforeInstallPromptEvent)
-      setShowInstallBanner(true)
+      if (document.getElementById('main-scroll')) {
+        setShowInstallBanner(true)
+      }
     }
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstall)
@@ -191,7 +215,7 @@ export function PwaController() {
     <>
       {/* Floating Modern PWA Install Banner */}
       {showInstallBanner && (
-        <div className="fixed bottom-20 sm:bottom-6 right-4 sm:right-6 z-50 max-w-sm w-[calc(100vw-2rem)] sm:w-auto animate-in fade-in slide-in-from-bottom-5 duration-300">
+        <div className="fixed bottom-24 lg:bottom-6 right-4 sm:right-6 z-50 max-w-sm w-[calc(100vw-2rem)] sm:w-auto animate-in fade-in slide-in-from-bottom-5 duration-300">
           <div className="relative overflow-hidden rounded-2xl border border-amber-500/30 bg-background/95 backdrop-blur-xl p-4 shadow-2xl shadow-amber-950/20 text-foreground">
             {/* Ambient golden aura background */}
             <div className="absolute -top-12 -right-12 w-28 h-28 bg-amber-500/15 rounded-full blur-2xl pointer-events-none" />
@@ -203,9 +227,9 @@ export function PwaController() {
 
               <div className="flex-1 pr-6">
                 <div className="flex items-center gap-1.5">
-                  <h4 className="text-sm font-semibold text-foreground tracking-tight">
+                  <p className="text-sm font-semibold text-foreground tracking-tight">
                     Install Vedic Quest
-                  </h4>
+                  </p>
                   <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-500 dark:text-amber-400">
                     Offline
                   </span>
@@ -266,6 +290,7 @@ export function PwaController() {
               </div>
               <button
                 onClick={() => setShowIosModal(false)}
+                aria-label="Close install instructions"
                 className="rounded-full p-1.5 text-muted-foreground hover:bg-muted transition-colors"
               >
                 <X className="w-4 h-4" />

@@ -9,6 +9,7 @@
 // Mirrors the live deployment's AuthGate (function `I$` in the bundle).
 
 import { useEffect, useState, type ReactNode } from 'react'
+import { useOptionalConvex } from '@/components/ConvexClientProvider'
 import { Loader2 } from 'lucide-react'
 import { useAuth } from '@/lib/auth-context'
 import { loadCloudProgress, formatDisplayNameFromEmail } from '@/lib/cloud-sync'
@@ -19,6 +20,7 @@ import { AuthScreen } from '@/components/auth/AuthScreen'
 
 export function AuthGate({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
+  const convex = useOptionalConvex()
   const [cloudLoaded, setCloudLoaded] = useState(false)
 
   // IMPORTANT: Depend on user?.id (stable string), NOT user (unstable object ref).
@@ -38,7 +40,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     setCloudLoaded(false)
 
     ;(async () => {
-      const cloudData = await loadCloudProgress(user)
+      const cloudData = await loadCloudProgress(user, convex)
       if (cancelled) return
 
       // Determine best human name:
@@ -68,7 +70,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [user?.id])
+  }, [user?.id, convex])
 
   // Show loading splash while auth is initializing OR cloud data is being restored.
   if (loading || (user && !cloudLoaded)) {

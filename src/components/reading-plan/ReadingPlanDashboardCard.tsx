@@ -249,6 +249,7 @@ export function ReadingPlanDashboardCard() {
                           : 'text-muted-foreground group-hover:text-primary'
                       )}
                       title={isRead ? 'Mark as unread' : 'Mark as read (+10 XP)'}
+                      aria-label={isRead ? `Mark Gita ${v.chapter}.${v.verse} as unread` : `Mark Gita ${v.chapter}.${v.verse} as read`}
                     >
                       {isRead ? (
                         <CheckCircle2 className="w-5 h-5 fill-emerald-500/20" />

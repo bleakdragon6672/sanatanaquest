@@ -113,10 +113,10 @@ export function HomeView() {
       {/* Sanctuary Hero Banner */}
       <div className="card-serene relative overflow-hidden p-6 sm:p-9 rounded-3xl bg-gradient-to-br from-card via-card/95 to-primary/[0.06] border border-border/60">
         {/* Ambient breathing spiritual backdrop */}
-        <div className="absolute -right-8 -top-8 opacity-[0.06] pointer-events-none animate-breathe">
-          <LotusIcon size={260} className="text-primary" />
+        <div className="hidden sm:block absolute -right-12 -top-12 opacity-[0.045] pointer-events-none animate-breathe">
+          <LotusIcon size={240} className="text-primary" />
         </div>
-        <div className="absolute right-24 bottom-0 opacity-[0.04] pointer-events-none animate-float-gentle">
+        <div className="hidden sm:block absolute right-24 bottom-0 opacity-[0.035] pointer-events-none animate-float-gentle">
           <OmSymbol size={160} />
         </div>
 

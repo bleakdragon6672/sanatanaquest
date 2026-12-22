@@ -284,6 +284,7 @@ export function SoundscapesView() {
               max={duration || 15}
               step="0.1"
               value={currentTime}
+              aria-label="Audio seek position"
               onChange={(e) => {
                 const val = parseFloat(e.target.value)
                 setCurrentTime(val)
@@ -302,6 +303,7 @@ export function SoundscapesView() {
             <div className="flex items-center gap-4 w-full sm:w-auto">
               <button
                 onClick={() => setIsPlaying(!isPlaying)}
+                aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
                 className="h-14 w-14 shrink-0 rounded-full bg-saffron-gradient text-white flex items-center justify-center shadow-lg hover:scale-105 transition-all glow-saffron"
               >
                 {isPlaying ? <Pause className="h-6 w-6" /> : <Play className="h-6 w-6 ml-1" />}
@@ -316,6 +318,7 @@ export function SoundscapesView() {
             <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
               <button
                 onClick={() => setIsMuted(!isMuted)}
+                aria-label={isMuted || volume === 0 ? 'Unmute audio' : 'Mute audio'}
                 className="h-10 w-10 flex items-center justify-center rounded-full hover:bg-muted text-muted-foreground border border-border/60"
               >
                 {isMuted || volume === 0 ? <VolumeX className="h-5 w-5 text-destructive" /> : <Volume2 className="h-5 w-5 text-saffron" />}
@@ -326,6 +329,7 @@ export function SoundscapesView() {
                 max="1"
                 step="0.05"
                 value={isMuted ? 0 : volume}
+                aria-label="Audio volume"
                 onChange={(e) => {
                   setVolume(parseFloat(e.target.value))
                   setIsMuted(false)
@@ -427,6 +431,7 @@ export function SoundscapesView() {
                 }}
                 className="h-11 w-11 shrink-0 rounded-xl border border-border hover:bg-muted flex items-center justify-center text-muted-foreground"
                 title="Reset Timer"
+                aria-label="Reset meditation timer"
               >
                 <RotateCcw className="h-4 w-4" />
               </button>

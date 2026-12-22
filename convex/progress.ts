@@ -1,13 +1,29 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { getAuthUserId } from "@convex-dev/auth/server";
+import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+
+async function requireAuthUser(ctx: QueryCtx | MutationCtx) {
+  const authUserId = await getAuthUserId(ctx);
+  if (!authUserId) {
+    throw new Error("Unauthenticated");
+  }
+  return authUserId;
+}
+
+function assertSelf(authUserId: string, suppliedUserId?: string) {
+  if (suppliedUserId && suppliedUserId !== authUserId) {
+    throw new Error("Forbidden");
+  }
+}
 
 export const getProgress = query({
-  args: { userId: v.string() },
-  handler: async (ctx: any, args: { userId: string }) => {
-    if (!args.userId) return null;
+  args: { userId: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const authUserId = await requireAuthUser(ctx);
+    assertSelf(authUserId, args.userId);
     return await ctx.db
       .query("userProgress")
-      .withIndex("by_userId", (q: any) => q.eq("userId", args.userId))
+      .withIndex("by_userId", (q) => q.eq("userId", authUserId))
       .first();
   },
 });
@@ -40,12 +56,13 @@ export const saveProgress = mutation({
     joinedAt: v.number(),
     readingPlan: v.optional(v.any()),
   },
-  handler: async (ctx: any, args: any) => {
-    if (!args.userId) return { success: false, error: "Missing userId" };
+  handler: async (ctx, args) => {
+    const authUserId = await requireAuthUser(ctx);
+    assertSelf(authUserId, args.userId);
 
     const existing = await ctx.db
       .query("userProgress")
-      .withIndex("by_userId", (q: any) => q.eq("userId", args.userId))
+      .withIndex("by_userId", (q) => q.eq("userId", authUserId))
       .first();
 
     const now = Date.now();
@@ -83,6 +100,7 @@ export const saveProgress = mutation({
 
     const id = await ctx.db.insert("userProgress", {
       ...args,
+      userId: authUserId,
       updatedAt: now,
     });
     return { success: true, id };
@@ -94,14 +112,15 @@ export const updateUserName = mutation({
     userId: v.string(),
     newName: v.string(),
   },
-  handler: async (ctx: any, args: { userId: string; newName: string }) => {
-    if (!args.userId) return { success: false, error: "Missing userId" };
+  handler: async (ctx, args) => {
+    const authUserId = await requireAuthUser(ctx);
+    assertSelf(authUserId, args.userId);
     const trimmed = args.newName.trim();
     if (!trimmed) return { success: false, error: "Name cannot be empty" };
 
     const existing = await ctx.db
       .query("userProgress")
-      .withIndex("by_userId", (q: any) => q.eq("userId", args.userId))
+      .withIndex("by_userId", (q) => q.eq("userId", authUserId))
       .first();
 
     if (existing) {
@@ -118,10 +137,13 @@ export const updateUserName = mutation({
 
 export const deleteUserProgress = mutation({
   args: { userId: v.string() },
-  handler: async (ctx: any, args: { userId: string }) => {
+  handler: async (ctx, args) => {
+    const authUserId = await requireAuthUser(ctx);
+    assertSelf(authUserId, args.userId);
+
     const existing = await ctx.db
       .query("userProgress")
-      .withIndex("by_userId", (q: any) => q.eq("userId", args.userId))
+      .withIndex("by_userId", (q) => q.eq("userId", authUserId))
       .first();
 
     if (existing) {

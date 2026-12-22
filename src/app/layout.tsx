@@ -6,6 +6,7 @@ import { Toaster as SonnerToaster } from "@/components/ui/sonner";
 import { ThemeProvider } from "@/components/theme-provider";
 import { ConvexClientProvider } from "@/components/ConvexClientProvider";
 import { PwaController } from "@/components/pwa/pwa-controller";
+import { Analytics } from "@vercel/analytics/next";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -45,7 +46,13 @@ const notoDevanagari = Noto_Serif_Devanagari({
   display: "swap",
 });
 
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://vedicquest.vercel.app";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
+  alternates: {
+    canonical: "/",
+  },
   title: "Vedic Quest — AI-Powered Bhagavad Gita & Spiritual Growth",
   description:
     "Read the complete Bhagavad Gita, Upanishads & Stotrams, practice with 3D Acoustic Japa Mala, build spiritual habits, and converse with an AI spiritual guide.",
@@ -87,14 +94,24 @@ export const metadata: Metadata = {
     title: "Vedic Quest",
     description:
       "The definitive modern spiritual companion for Sanatan Dharma — scripture, 3D Japa Mala, AI guidance, habits, and sacred sound.",
+    url: "/",
     siteName: "Vedic Quest",
     type: "website",
+    images: [
+      {
+        url: "/icons/icon-512.png",
+        width: 512,
+        height: 512,
+        alt: "Vedic Quest",
+      },
+    ],
   },
   twitter: {
     card: "summary_large_image",
     title: "Vedic Quest",
     description:
       "AI-Powered Bhagavad Gita & Spiritual Growth Platform",
+    images: ["/icons/icon-512.png"],
   },
 };
 
@@ -132,6 +149,7 @@ export default function RootLayout({
           <PwaController />
           <Toaster />
           <SonnerToaster position="top-center" richColors />
+          <Analytics />
         </ThemeProvider>
       </body>
     </html>

@@ -267,32 +267,85 @@ If NO verses are provided, answer normally in 2-4 paragraphs, but still try to r
 
 Above all: help the seeker apply the wisdom, not just understand it intellectually.`
 
+// ── Per-IP sliding-window rate limiter ─────────────────────────────────
+const RATE_LIMIT_WINDOW_MS = 60_000
+const RATE_LIMIT_MAX_REQUESTS = 15
+const rateLimitBuckets = new Map<string, number[]>()
+
+function checkRateLimit(clientIp: string): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now()
+  const windowStart = now - RATE_LIMIT_WINDOW_MS
+  const timestamps = (rateLimitBuckets.get(clientIp) ?? []).filter((t) => t > windowStart)
+
+  if (timestamps.length >= RATE_LIMIT_MAX_REQUESTS) {
+    const retryAfterSec = Math.max(1, Math.ceil((timestamps[0] + RATE_LIMIT_WINDOW_MS - now) / 1000))
+    rateLimitBuckets.set(clientIp, timestamps)
+    return { allowed: false, retryAfterSec }
+  }
+
+  timestamps.push(now)
+  rateLimitBuckets.set(clientIp, timestamps)
+
+  // Periodically prune stale buckets to keep memory bounded
+  if (rateLimitBuckets.size > 500) {
+    for (const [key, times] of rateLimitBuckets.entries()) {
+      if (times.every((t) => t <= windowStart)) {
+        rateLimitBuckets.delete(key)
+      }
+    }
+  }
+
+  return { allowed: true, retryAfterSec: 0 }
+}
+
+function getClientIp(req: NextRequest): string {
+  const forwarded = req.headers.get('x-forwarded-for')
+  if (forwarded) {
+    return forwarded.split(',')[0].trim() || 'unknown'
+  }
+  return req.headers.get('x-real-ip') ?? 'unknown'
+}
+
 // ── API handler ──────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json()) as RequestBody
-
-    // Input validation: limit question length to prevent abuse
-    if (body.question && body.question.length > 2000) {
-      return NextResponse.json({ error: 'Question too long. Maximum 2000 characters.' }, { status: 400 })
+    const { allowed, retryAfterSec } = checkRateLimit(getClientIp(req))
+    if (!allowed) {
+      return NextResponse.json(
+        { error: 'Please pause briefly before asking the Spiritual Guide again.' },
+        { status: 429, headers: { 'Retry-After': String(retryAfterSec) } },
+      )
     }
-    if (body.journal && body.journal.length > 50) {
-      return NextResponse.json({ error: 'Too many journal entries. Maximum 50.' }, { status: 400 })
+
+    const rawBody: unknown = await req.json()
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      return NextResponse.json({ error: 'Invalid request body' }, { status: 400 })
+    }
+    const body = rawBody as RequestBody
+
+    // Input validation: limit lengths and types to prevent abuse
+    if (body.question !== undefined && (typeof body.question !== 'string' || body.question.length > 2000)) {
+      return NextResponse.json({ error: 'Question must be a string up to 2000 characters.' }, { status: 400 })
+    }
+    if (body.journal !== undefined && (!Array.isArray(body.journal) || body.journal.length > 50)) {
+      return NextResponse.json({ error: 'Journal entries must be an array up to 50 items.' }, { status: 400 })
+    }
+    if (body.activities !== undefined && (!Array.isArray(body.activities) || body.activities.length > 100)) {
+      return NextResponse.json({ error: 'Activities must be an array up to 100 items.' }, { status: 400 })
     }
 
     let userPrompt = ''
-    let relevantVerses: Verse[] = []
     let searchResults: SearchResult[] = []
 
-    if (body.action === 'explain' && body.verse) {
-      const mode = body.mode ?? 'simple'
+    if (body.action === 'explain' && body.verse && typeof body.verse === 'object') {
       const modeInstruction: Record<string, string> = {
         simple: 'Explain this verse in simple English — clear, accessible language.',
         beginner: 'Explain as if speaking to a complete beginner. Define every Sanskrit term.',
         student: 'Explain in a student-friendly way — connect it to studies, discipline, focus, and overcoming distractions.',
         application: 'Explain the verse and give practical modern-life application — how to live it today.',
       }
+      const mode = body.mode && body.mode in modeInstruction ? body.mode : 'simple'
 
       // For explain, the verse IS the relevant verse
       const verseObj: Verse = {
@@ -390,13 +443,12 @@ Be personal, warm, and specific — never generic. Speak directly to "you."`
     })
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Unknown error'
-    console.error('AI guide error:', err)
+    console.error('AI guide error:', msg)
     return NextResponse.json(
       {
         error: msg.includes('No AI providers configured')
-          ? msg
+          ? 'Spiritual Guide AI is not configured on the server.'
           : 'The Spiritual Guide is briefly silent. Please try again in a moment.',
-        details: msg,
       },
       { status: 500 },
     )

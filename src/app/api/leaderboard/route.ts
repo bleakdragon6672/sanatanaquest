@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { ConvexHttpClient } from 'convex/browser'
 import { api } from '@/convex/_generated/api'
-import { resolveSeekerName } from '@/lib/cloud-sync'
+import { hashSeekerId, resolveSeekerName } from '@/lib/cloud-sync'
 
 const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL
 const convexClient = convexUrl ? new ConvexHttpClient(convexUrl) : null
@@ -180,12 +180,13 @@ export async function GET() {
     }
 
     const users: LeaderboardUser[] = data.map((row: any, i: number) => {
+      const safeId = hashSeekerId(String(row.userId ?? `row-${i}`))
       const rawName = (row.userName as string)?.trim()
-      const userName = resolveSeekerName(rawName, row.userId as string, i)
+      const userName = resolveSeekerName(rawName, safeId, i)
 
       return {
         rank: i + 1,
-        userId: row.userId as string,
+        userId: safeId,
         userName,
         totalXp: (row.totalXp as number) ?? 0,
         currentStreak: (row.currentStreak as number) ?? 0,

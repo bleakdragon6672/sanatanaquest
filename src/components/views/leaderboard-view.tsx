@@ -27,7 +27,8 @@ import {
 } from 'lucide-react'
 import { SPIRITUAL_LEVELS, useStore } from '@/lib/store'
 import { useAuth } from '@/lib/auth-context'
-import { updateCloudUserName, formatDisplayNameFromEmail, resolveSeekerName } from '@/lib/cloud-sync'
+import { useOptionalConvex } from '@/components/ConvexClientProvider'
+import { updateCloudUserName, formatDisplayNameFromEmail, resolveSeekerName, hashSeekerId } from '@/lib/cloud-sync'
 import { isConvexConfigured } from '@/lib/convex-sync'
 import { ConvexLeaderboardBridge } from '@/components/ConvexLeaderboardBridge'
 import { cn } from '@/lib/utils'
@@ -36,6 +37,7 @@ import { toast } from 'sonner'
 interface LeaderboardUser {
   rank: number
   userId: string
+  isCurrentUser?: boolean
   userName: string
   totalXp: number
   currentStreak: number
@@ -66,6 +68,7 @@ const RANK_ICONS: Record<number, typeof Trophy> = {
 
 export function LeaderboardView() {
   const { user } = useAuth()
+  const convex = useOptionalConvex()
   const store = useStore()
   const [rawUsers, setRawUsers] = useState<LeaderboardUser[]>([])
   const [loading, setLoading] = useState(true)
@@ -97,6 +100,10 @@ export function LeaderboardView() {
     fetchLeaderboard()
   }, [])
 
+  const myHashedId = user?.id ? hashSeekerId(user.id) : null
+  const isCurrentSeeker = (u: LeaderboardUser) =>
+    Boolean(u.isCurrentUser || (user?.id && (u.userId === user.id || u.userId === myHashedId)))
+
   // Automatically ensure current user is accurately placed on the leaderboard
   // and that all other users have real, authentic names
   const users = useMemo(() => {
@@ -104,12 +111,13 @@ export function LeaderboardView() {
       ...u,
       userName: resolveSeekerName(u.userName, u.userId, i),
     }))
-    const userIndex = list.findIndex((u) => u.userId === user?.id)
+    const userIndex = list.findIndex((u) => isCurrentSeeker(u))
 
     if (userIndex >= 0) {
       // Ensure current user's live store values and real name are reflected
       list[userIndex] = {
         ...list[userIndex],
+        isCurrentUser: true,
         userName: store.userName,
         totalXp: Math.max(list[userIndex].totalXp, store.totalXp),
         currentStreak: Math.max(list[userIndex].currentStreak, store.currentStreak),
@@ -119,7 +127,8 @@ export function LeaderboardView() {
       // Add current user to leaderboard if not already returned by server
       list.push({
         rank: 0,
-        userId: user.id,
+        userId: myHashedId ?? user.id,
+        isCurrentUser: true,
         userName: store.userName,
         totalXp: store.totalXp,
         currentStreak: store.currentStreak,
@@ -135,6 +144,7 @@ export function LeaderboardView() {
   }, [
     rawUsers,
     user?.id,
+    myHashedId,
     store.userName,
     store.totalXp,
     store.currentStreak,
@@ -143,7 +153,7 @@ export function LeaderboardView() {
     store.joinedAt,
   ])
 
-  const myRank = users.find((u) => u.userId === user?.id)
+  const myRank = users.find((u) => isCurrentSeeker(u))
   const myLevel = getLevel(store.totalXp)
 
   // Name suggestions for public profile
@@ -172,7 +182,7 @@ export function LeaderboardView() {
     setSavingName(true)
     try {
       if (user) {
-        const res = await updateCloudUserName(user, trimmed)
+        const res = await updateCloudUserName(user, trimmed, convex)
         if (!res.success && res.error) {
           toast.error(res.error)
           return
@@ -326,7 +336,7 @@ export function LeaderboardView() {
         <div className="space-y-2.5">
           {users.map((u) => {
             const level = getLevel(u.totalXp)
-            const isMe = u.userId === user?.id
+            const isMe = isCurrentSeeker(u)
             const RankIcon = RANK_ICONS[u.rank]
 
             const displayName = isMe

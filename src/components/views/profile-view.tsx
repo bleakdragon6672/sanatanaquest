@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
 import { useStore, useLevel, useChaptersCompleted, getNextLevel, SPIRITUAL_LEVELS, CHALLENGES, ACHIEVEMENTS, ACTIVITY_LABELS } from '@/lib/store'
 import { useAuth } from '@/lib/auth-context'
+import { useOptionalConvex } from '@/components/ConvexClientProvider'
 import { updateCloudUserName } from '@/lib/cloud-sync'
 import { totalVerseCount } from '@/lib/gita-data'
 import { ShareCardModal } from '@/components/share-card-modal'
@@ -21,6 +22,7 @@ import {
 
 export function ProfileView() {
   const { user } = useAuth()
+  const convex = useOptionalConvex()
   const store = useStore()
   const level = useLevel()
   const chaptersCompleted = useChaptersCompleted()
@@ -84,8 +86,8 @@ export function ProfileView() {
     <div className="space-y-6 max-w-5xl mx-auto pb-8">
       {/* Hero profile */}
       <div className="card-serene p-6 sm:p-9 rounded-3xl relative overflow-hidden border border-border/60 bg-gradient-to-br from-card via-card/95 to-primary/[0.05]">
-        <div className="absolute -right-8 -top-8 opacity-[0.06] pointer-events-none animate-breathe">
-          <LotusIcon size={240} className="text-primary" />
+        <div className="hidden md:block absolute -right-14 -top-14 opacity-[0.04] pointer-events-none animate-breathe">
+          <LotusIcon size={200} className="text-primary" />
         </div>
         <div className="relative z-10">
           <div className="flex items-start gap-4 sm:gap-5 mb-5">
@@ -97,7 +99,13 @@ export function ProfileView() {
                 <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground" style={{ fontFamily: 'var(--font-cinzel), var(--font-serif-display), serif' }}>
                   {store.userName}
                 </h1>
-                <Button size="icon" variant="ghost" className="h-8 w-8 rounded-full hover:bg-muted/60" onClick={() => { setNameDraft(store.userName); setEditNameOpen(true) }}>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-8 w-8 rounded-full hover:bg-muted/60"
+                  aria-label="Edit seeker name"
+                  onClick={() => { setNameDraft(store.userName); setEditNameOpen(true) }}
+                >
                   <Edit3 className="h-3.5 w-3.5 text-muted-foreground" />
                 </Button>
               </div>
@@ -218,7 +226,7 @@ export function ProfileView() {
                 const trimmed = nameDraft.trim()
                 if (trimmed) {
                   store.setUserName(trimmed)
-                  if (user) updateCloudUserName(user, trimmed)
+                  if (user) updateCloudUserName(user, trimmed, convex)
                   setEditNameOpen(false)
                   toast.success('Name updated and synced to Leaderboard')
                 }
@@ -233,7 +241,7 @@ export function ProfileView() {
                 const trimmed = nameDraft.trim()
                 if (trimmed) {
                   store.setUserName(trimmed)
-                  if (user) updateCloudUserName(user, trimmed)
+                  if (user) updateCloudUserName(user, trimmed, convex)
                   setEditNameOpen(false)
                   toast.success('Name updated and synced to Leaderboard')
                 }

@@ -274,7 +274,7 @@ export function createProviderConfigs(): AIProviderConfig[] {
       },
     },
 
-    // 6. Google AI Studio / Gemini (non-OpenAI format — key in query param)
+    // 6. Google AI Studio / Gemini (non-OpenAI format — key passed in header, never URL)
     {
       name: 'google',
       apiKey: googleKey,
@@ -289,9 +289,10 @@ export function createProviderConfigs(): AIProviderConfig[] {
           .join('\n')
 
         return {
-          url: `${this.baseURL}/models/${this.model}:generateContent?key=${this.apiKey}`,
+          url: `${this.baseURL}/models/${this.model}:generateContent`,
           headers: {
             'Content-Type': 'application/json',
+            'x-goog-api-key': this.apiKey ?? '',
           },
           body: {
             contents: nonSystemMessages.map((m) => ({
@@ -332,9 +333,7 @@ export async function callProvider(
   const { url, headers, body } = provider.prepareRequest(req)
   const timeoutMs = provider.timeoutMs ?? 30_000
 
-  // ── Log the full request details ─────────────────────────────────
-  console.log(`[AI] ${provider.name} → POST ${url}`)
-  console.log(`[AI] ${provider.name} request body: ${JSON.stringify(body)}`)
+  console.log(`[AI] Calling ${provider.name} (${provider.model})`)
 
   const controller = new AbortController()
   const timeout = setTimeout(() => {
@@ -356,44 +355,30 @@ export async function callProvider(
       signal: controller.signal,
     })
   } catch (err: unknown) {
-    // Log the full error object for debugging
-    const errObj = err as Record<string, unknown>
-    console.error(`[AI] ${provider.name} fetch failed:`,
-      JSON.stringify({
-        name: errObj.name,
-        message: errObj.message,
-        cause: errObj.cause,
-        code: errObj.code,
-        type: errObj.type,
-      }, null, 2))
-    console.error(`[AI] ${provider.name} failed — falling through to next provider.`)
+    const errMsg = err instanceof Error ? err.message : 'Network error'
+    console.error(`[AI] ${provider.name} fetch failed (${errMsg}) — falling through to next provider.`)
     throw err
   } finally {
     clearTimeout(timeout)
   }
 
-  // ── Show the full HTTP response before deciding whether to fall back ─
-  console.log(`[AI] ${provider.name} ← ${response.status} ${response.statusText}`)
+  console.log(`[AI] ${provider.name} ← ${response.status}`)
 
   if (!response.ok) {
     const errorText = await response.text().catch(() => 'Unknown error')
     const status = response.status
-    console.error(`[AI] ${provider.name} error response body: ${errorText.substring(0, 1000)}`)
+    console.error(`[AI] ${provider.name} error (${status}): ${errorText.substring(0, 240)}`)
 
     if (status === 400 || status === 401 || status === 403 || status === 404) {
-      console.error(`[AI] ${provider.name} non-retryable error — skipping this provider.`)
       throw new NonRetryableError(
         provider.name,
         status,
-        `${provider.name} API error (${status}): ${errorText}`,
+        `${provider.name} API error (${status})`,
       )
     }
 
     // 429 or 5xx — retryable
-    console.error(`[AI] ${provider.name} retryable error — falling through to next provider.`)
-    throw new Error(
-      `${provider.name} API error (${status}): ${errorText}`,
-    )
+    throw new Error(`${provider.name} API error (${status})`)
   }
 
   const rawBody = await response.json()

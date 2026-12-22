@@ -90,10 +90,10 @@ export function AuthScreen() {
         <OmSymbol size={340} className="text-primary" />
       </div>
 
-      <Card className="w-full max-w-md p-8 relative shadow-2xl border-primary/20 backdrop-blur-md bg-card/90">
-        <div className="text-center mb-6">
-          <div className="inline-flex h-16 w-16 items-center justify-center rounded-2xl bg-saffron-gradient shadow-lg mb-3">
-            <OmSymbol size={36} className="!text-white" />
+      <Card className="w-full max-w-md p-6 sm:p-7 relative shadow-2xl border-primary/20 backdrop-blur-md bg-card/90">
+        <div className="text-center mb-4">
+          <div className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-saffron-gradient shadow-lg mb-2.5">
+            <OmSymbol size={32} className="!text-white" />
           </div>
           <h1
             className="text-2xl font-bold text-saffron-gradient"
@@ -111,10 +111,10 @@ export function AuthScreen() {
             <div>
               <Input
                 type="text"
-                placeholder="Your Name (e.g. Arjun, Priya, Samarth)"
+                placeholder="Your Name (e.g. Arjun, Priya)"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="h-11"
+                className="h-10 sm:h-11"
               />
               <p className="text-[11px] text-muted-foreground mt-1 px-1">
                 Your spiritual display name on the Dharma Leaderboard.
@@ -166,7 +166,7 @@ export function AuthScreen() {
           </button>
         </div>
 
-        <div className="relative my-6">
+        <div className="relative my-4">
           <div className="absolute inset-0 flex items-center">
             <span className="w-full border-t border-border/50" />
           </div>
@@ -180,7 +180,7 @@ export function AuthScreen() {
           variant="outline"
           onClick={handleGuestLogin}
           disabled={submitting || guestLoading}
-          className="w-full h-11 border-primary/30 hover:bg-primary/5 hover:border-primary/50 text-foreground font-medium flex items-center justify-center gap-2 cursor-pointer"
+          className="w-full h-10 sm:h-11 border-primary/30 hover:bg-primary/5 hover:border-primary/50 text-foreground font-medium flex items-center justify-center gap-2 cursor-pointer"
         >
           {guestLoading ? (
             <>
@@ -194,7 +194,7 @@ export function AuthScreen() {
           )}
         </Button>
 
-        <div className="mt-6 pt-4 border-t border-border/40 space-y-2">
+        <div className="mt-4 pt-3 border-t border-border/40 space-y-1.5">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Cloud className="h-3.5 w-3.5 text-primary shrink-0" />
             <span>Real-time cloud sync powered by Convex</span>

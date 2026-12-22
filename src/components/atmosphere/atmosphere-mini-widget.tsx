@@ -28,7 +28,7 @@ export function AtmosphereMiniWidget() {
   return (
     <div className="fixed bottom-20 right-4 lg:bottom-4 z-40 animate-in fade-in slide-in-from-bottom-2 duration-300">
       <div className="flex items-center gap-2 rounded-full bg-card/95 backdrop-blur-md border border-primary/30 shadow-lg px-3 py-2">
-        <button onClick={openPanel} className="flex items-center gap-2">
+        <button onClick={openPanel} className="flex items-center gap-2" aria-label="Open atmosphere settings">
           <span className="text-lg">{currentAtmosphere?.icon}</span>
           <span className="text-xs font-medium hidden sm:inline">
             {currentAtmosphere?.name}
@@ -38,6 +38,7 @@ export function AtmosphereMiniWidget() {
           size="icon"
           variant="ghost"
           className="h-7 w-7 rounded-full"
+          aria-label={isPlaying ? 'Pause ambient sound' : 'Play ambient sound'}
           onClick={togglePlay}
         >
           {isPlaying ? (
@@ -49,6 +50,7 @@ export function AtmosphereMiniWidget() {
         <div className="hidden sm:flex items-center gap-1 w-20">
           <Volume2 className="h-3 w-3 text-muted-foreground" />
           <Slider
+            aria-label="Ambient sound volume"
             value={[Math.round(volume * 100)]}
             max={100}
             step={5}

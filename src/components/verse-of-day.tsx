@@ -52,6 +52,7 @@ export function VerseOfDay() {
               toast.success(isBookmarked ? 'Removed bookmark' : 'Verse saved to personal treasury')
             }}
             title={isBookmarked ? 'Remove bookmark' : 'Save verse'}
+            aria-label={isBookmarked ? 'Remove verse bookmark' : 'Save verse to personal treasury'}
           >
             <Bookmark className={`h-4 w-4 transition-colors ${isBookmarked ? 'fill-primary text-primary' : 'text-muted-foreground'}`} />
           </Button>
@@ -61,6 +62,7 @@ export function VerseOfDay() {
             className="h-8 w-8 rounded-full hover:bg-muted/60"
             onClick={() => setShareOpen(true)}
             title="Share verse"
+            aria-label="Share verse"
           >
             <Share2 className="h-4 w-4 text-muted-foreground" />
           </Button>
